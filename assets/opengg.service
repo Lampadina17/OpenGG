@@ -1,11 +1,11 @@
 [Unit]
-Description=SteelSeries GG daemon for Linux
+Description=OpenGG daemon
 Documentation=https://github.com/Ven0m0/steelseriesgg-rs
 After=systemd-udevd.service
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/ssgg daemon
+ExecStart=/usr/bin/opengg daemon
 Restart=on-failure
 RestartSec=5
 

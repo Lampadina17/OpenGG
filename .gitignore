@@ -13,9 +13,8 @@ tmp/
 # MSVC Windows builds of rustc generate these, which store debugging information
 *.pdb
 .vscode/settings.json
+.idea/
 .summary_files/
-.claude/settings.local.json
-.claude/context-archive/
 .claude-dev-helper/
 .pair-programming-session.md
 .planning/
@@ -53,5 +52,13 @@ apexctl/
 *.etl
 *.etl.csv
 
-# preview.mjs output (tools/profile-gui)
-tools/profile-gui/board-preview.svg
+# what the build script of Tauri writes
+gen/
+src-tauri/gen/
+
+# the shipped GG installation used for the reverse engineering
+REA/
+
+# python cache of the reverse engineering tools
+__pycache__/
+*.pyc

@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=SteelSeries GG (ssgg)
+Name=OpenGG
 Comment=Profile editor and lighting for SteelSeries keyboards
-Exec=ssgg-gui
-Icon=input-keyboard
+Exec=opengg gui
+Icon=opengg
 Terminal=false
 Categories=Settings;HardwareSettings;
-StartupWMClass=ssgg-gui
+StartupWMClass=opengg

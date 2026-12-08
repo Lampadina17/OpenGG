@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
-# Maintainer: Your Name <your.email@example.com>
 # shell: bash
 # shellcheck disable=SC2034,SC2154
-pkgname=ssgg
+pkgname=opengg
 pkgver=0.1.10 # x-release-please-version
 pkgrel=1
 pkgdesc="A complete open-source SteelSeries GG replacement for Linux - RGB lighting, audio mixer, and GameSense support"
 arch=('x86_64')
 url="https://github.com/Ven0m0/steelseriesgg-rs"
 license=('MIT')
-depends=('hidapi' 'glibc' 'systemd' 'gtk3' 'webkit2gtk-4.1')
-makedepends=('rust')
-install=ssgg.install
+depends=('hidapi' 'glibc' 'systemd' 'gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator')
+makedepends=('rust' 'base-devel')
+install=opengg.install
 source=(
   "$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
 )
@@ -53,11 +52,11 @@ build() {
   cd "$(_resolve_archive_dir)" || return 1
   export CARGO_HOME="$srcdir/cargo-home"
   export CARGO_TARGET_DIR="$srcdir/target"
-  # Unset: .cargo/config.toml decides (x86-64-v3). RUSTFLAGS overrides it; CI sets this for the generic x86-64 build.
-  if [[ -n "${SSGG_TARGET_CPU:-}" ]]; then
-    export RUSTFLAGS="-Ctarget-cpu=$SSGG_TARGET_CPU"
+  # Default: x86-64-v3 from .cargo/config.toml. Set OPENGG_TARGET_CPU=x86-64 for older CPUs.
+  if [[ -n "${OPENGG_TARGET_CPU:-}" ]]; then
+    export RUSTFLAGS="-Ctarget-cpu=$OPENGG_TARGET_CPU"
   fi
-  cargo build -r --frozen --features desktop --bin ssgg --bin ssgg-gui
+  cargo build -r --frozen --bin opengg
 }
 
 check() {
@@ -69,10 +68,10 @@ check() {
 
 package() {
   cd "$(_resolve_archive_dir)" || return 1
-  install -Dm755 "$srcdir/target/release/ssgg" "$pkgdir/usr/bin/ssgg"
-  install -Dm755 "$srcdir/target/release/ssgg-gui" "$pkgdir/usr/bin/ssgg-gui"
-  install -Dm644 assets/ssgg-gui.desktop "$pkgdir/usr/share/applications/ssgg-gui.desktop"
-  install -Dm644 assets/ssgg.service "$pkgdir/usr/lib/systemd/user/ssgg.service"
+  install -Dm755 "$srcdir/target/release/opengg" "$pkgdir/usr/bin/opengg"
+  install -Dm644 assets/opengg.desktop "$pkgdir/usr/share/applications/opengg.desktop"
+  install -Dm644 src-tauri/icons/black/128x128.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/opengg.png"
+  install -Dm644 assets/opengg.service "$pkgdir/usr/lib/systemd/user/opengg.service"
   install -Dm644 assets/70-steelseries.rules "$pkgdir/usr/lib/udev/rules.d/70-steelseries.rules"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
