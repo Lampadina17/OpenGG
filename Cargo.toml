@@ -96,13 +96,13 @@ reqwest = { version = "0.13.5", default-features = false, features = ["json", "r
 
 # Serialization
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 
 # Backup manifests carry a SHA-256 per profile image.
 sha2 = "0.10"
 
 # System information for diagnostics
-sysinfo = "0.39.6"
+sysinfo = "0.40.5"
 tabled = "0.22.0"
 # The window: a Tauri one, with the glass of the system behind it
 tauri = { version = "2", features = ["tray-icon"], optional = true }
@@ -113,7 +113,7 @@ thiserror = "2.0.21"
 
 # Async runtime - only include needed features to reduce binary size
 tokio = { version = "1.54.0", default-features = false, features = ["rt-multi-thread", "macros", "signal", "fs"] }
-toml = "1.1.8"
+toml = "1.2.3"
 tower-http = { version = "0.7.1", default-features = false, features = ["cors"] }
 
 # Logging
@@ -139,7 +139,7 @@ rustix = { version = "1.1.5", features = ["process"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Dxgi"] }
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",

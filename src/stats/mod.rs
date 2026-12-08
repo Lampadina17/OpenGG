@@ -50,7 +50,7 @@ pub const STATS_GAME_DISPLAY_NAME: &str = "System Monitor";
 pub const DEFAULT_POLL_INTERVAL_SECS: u64 = 1;
 
 /// CPU sample.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct CpuStats {
     /// Brand string as reported by the platform.
     pub brand: String,
@@ -67,7 +67,7 @@ pub struct CpuStats {
 }
 
 /// Memory sample.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct MemoryStats {
     /// Installed memory in bytes.
     pub total_bytes: u64,
@@ -279,7 +279,8 @@ impl GpuStats {
 /// [`StatsCollector::new`] is only accurate once the caller waited for
 /// [`sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`].
 pub struct StatsCollector {
-    system: System,
+    /// `None` when sysinfo cannot start on this system: CPU and memory then read as zero.
+    system: Option<System>,
     gpu: gpu::GpuProbe,
     #[cfg(target_os = "windows")]
     cpu_temperature: libre::CpuProbe,
@@ -288,8 +289,16 @@ pub struct StatsCollector {
 impl StatsCollector {
     /// Build a collector and prime the CPU baseline.
     pub fn new() -> Self {
-        let mut system = System::new();
-        system.refresh_cpu_all();
+        let system = match System::new() {
+            Ok(mut system) => {
+                system.refresh_cpu_all();
+                Some(system)
+            }
+            Err(error) => {
+                tracing::warn!("system statistics unavailable: {error}");
+                None
+            }
+        };
 
         Self {
             system,
@@ -306,26 +315,37 @@ impl StatsCollector {
 
     /// A GUI-selected GPU is sampled without changing any device or driver settings.
     pub fn snapshot_for_gpu(&mut self, adapter: Option<&str>) -> SystemStats {
-        self.system.refresh_cpu_usage();
-        self.system.refresh_memory();
-
         let temperature_c = self.cpu_temperature();
-        let cpus = self.system.cpus();
+        let Some(system) = self.system.as_mut() else {
+            return SystemStats {
+                timestamp: Utc::now(),
+                cpu: CpuStats {
+                    temperature_c,
+                    ..CpuStats::default()
+                },
+                memory: MemoryStats::default(),
+                gpu: self.gpu.sample_selected(adapter),
+            };
+        };
+        system.refresh_cpu_usage();
+        system.refresh_memory();
+
+        let cpus = system.cpus();
         let cpu = CpuStats {
             brand: cpus.first().map(|cpu| cpu.brand().to_string()).unwrap_or_default(),
             core_count: cpus.len(),
-            usage_percent: self.system.global_cpu_usage(),
-            per_core_usage_percent: cpus.iter().map(|cpu| cpu.cpu_usage()).collect(),
+            usage_percent: system.global_cpu_usage(),
+            per_core_usage_percent: cpus.iter().map(|cpu| cpu.usage()).collect(),
             frequency_mhz: cpus.first().map(|cpu| cpu.frequency()).filter(|mhz| *mhz > 0),
             temperature_c,
         };
 
-        let total_bytes = self.system.total_memory();
-        let used_bytes = self.system.used_memory();
+        let total_bytes = system.total_memory();
+        let used_bytes = system.used_memory();
         let memory = MemoryStats {
             total_bytes,
             used_bytes,
-            available_bytes: self.system.available_memory(),
+            available_bytes: system.available_memory(),
             usage_percent: if total_bytes > 0 {
                 used_bytes as f32 / total_bytes as f32 * 100.0
             } else {

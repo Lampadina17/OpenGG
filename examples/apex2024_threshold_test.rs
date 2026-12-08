@@ -81,7 +81,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     // GG continuously redeploys settings; the comparison would otherwise be inconclusive.
-    let processes = sysinfo::System::new_all();
+    let processes = sysinfo::System::new_all().context("cannot list processes to check that GG is closed")?;
     ensure!(
         !processes.processes().values().any(|process| process
             .name()
