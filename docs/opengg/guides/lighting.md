@@ -11,6 +11,7 @@ opengg rgb color ff4400
 opengg rgb brightness 60
 opengg rgb effect breathing --speed 0.5
 opengg rgb off
+opengg rgb release   # [EXPERIMENTAL] Apex Pro TKL 2023 only, unsafe mode: back to the keyboard's own lighting
 ```
 
 Colours are `RRGGBB`, `#RRGGBB`, or a name:

@@ -29,12 +29,13 @@ tested on hardware, and every on-board change is checked byte for byte against w
 | OLED | System Monitor screens (CPU, GPU, RAM, temperatures) and your own images |
 | Backup | Save the five configs to disk |
 
-Not yet: Rapid Trigger and its sensitivity (shown, not changed).
+Rapid Trigger on/off is written. Not yet: its sensitivity (shown, not changed).
 
 Writing is on in every build, for this model only. Each write goes to a config that is not running, is read back
 twice, and only then is the keyboard switched back to it. OpenGG works from a whitelist of devices tested end to end; today it holds this keyboard only. Every other
 keyboard gets the lighting only: in the window its Keybind and OLED tabs are greyed out and a banner says why.
-Headsets and mice are not on the whitelist. Adding a model means testing it end to end, as this one was.
+Headsets and mice are not on the whitelist. Unsafe mode (sidebar switch) unlocks the untested support inherited for
+keyboards with a class of their own, the Nova-table headsets and the Modern and Rival 600 mice. Adding a model means testing it end to end, as this one was.
 
 ## Other devices
 
@@ -43,11 +44,12 @@ frame OpenGG sends was compared with the device specifications that ship with of
 
 | Devices | Compared with GG |
 |---------|------------------|
-| Apex Pro (2019), Apex Pro TKL, Apex 7 TKL, Apex 5, Apex 9 TKL / Mini, Apex Pro TKL (2023), Apex 3 TKL | Lighting frame matches GG |
-| Apex 7, Apex 7 (2024), Apex 5 (2024), Apex Pro Mini (2022 and Gen 3), Apex Pro Mini Wireless, Apex 3, Apex 150 | Lighting frame **differs** from GG: likely not working |
+| Apex Pro (2019), Apex Pro TKL, Apex 7 TKL, Apex 5, Apex 5 (2024), Apex 9 TKL / Mini, Apex Pro Mini (2022 and Gen 3), Apex Pro TKL (2023), Apex 3, Apex 3 TKL | Lighting frame matches GG |
+| Apex 7, Apex 7 (2024), Apex Pro Mini Wireless, Apex 150 | Lighting frame **differs** from GG: likely not working |
 | Apex Pro TKL Gen 3 and the wireless TKLs | Right command, but report size or extra frames differ from GG |
-| Aerox 3/5/9, Prime Mini, Prime Wireless, Rival 5 | DPI, polling rate, colour and battery match GG |
-| Arctis Nova 7 family | Sidetone, mic volume, auto-off and status match GG |
+| Aerox 3/5/9, Prime Mini, Prime Wireless, Rival 3 Gen 2, Rival 5 | DPI, polling rate, colour and battery match GG |
+| Rival 600 | rivalcfg's protocol, with a save to the mouse; not compared with GG |
+| Arctis Nova 4, Nova 5 / Nova 3 Wireless, Nova 7, Nova Pro, Arctis 7+ | Sidetone, mic volume, auto-off and status from GG's specifications |
 
 The Apex 7 on-board profile read, write and deploy and the Apex Pro TKL (2023) lighting were tested on hardware
 earlier in the project's history. The per-device detail is in
@@ -106,9 +108,9 @@ keyboards and GameSense port to the first. Linux has no equivalent single-instan
 |-------|----------|
 | Discovery | `devices`, `status`, `hid-logs` |
 | Lighting | `rgb color`, `rgb brightness`, `rgb effect`, `rgb off`, `rgb perkey …` |
-| Keyboards | `onboard …` (read, decode, backup). Key bindings and actuation are set in the desktop window. `actuation …` sends a live command GG does not use and has no effect on the keyboards tested |
+| Keyboards | `onboard …` (read, decode, backup). Key bindings and actuation are set in the desktop window. Apex Pro TKL (2023) `0x1628`, `[EXPERIMENTAL]`, unsafe mode only: `actuation …` (GG's live `38 61` frame), `onboard gen3-read`, `oled …`, `device …`, `rgb release` |
 | Headsets | `headset status`, `headset sidetone`, `headset auto-off`, `headset mic-volume` |
-| Mice | `mouse status`, `mouse dpi`, `mouse poll-rate`, `mouse color` |
+| Mice | `mouse status`, `mouse dpi`, `mouse poll-rate`, `mouse color`, `mouse info`, `mouse save` |
 | Profiles | `profile list`, `profile load`, `profile save`, `profile delete` |
 | System | `stats`, `screen preview`, `screen show`, `daemon`, `autostart …`, `server` |
 | Input | `remap run`, `remap list` (Linux, `remap` feature) |

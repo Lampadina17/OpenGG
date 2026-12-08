@@ -122,7 +122,8 @@ mic = 1.0
 
 OpenGG drives a device beyond its lighting only when it is on the whitelist of devices tested end to end (today the
 Apex Pro Gen 3 (2024, `0x1640`)). With `unsafe_mode = true` the devices someone has worked on (a keyboard with a
-class of its own, a Nova 7 family headset, a Modern family mouse) get the support the project inherited for them from
+class of its own, a headset of the Nova table (Nova 4/5/7, Nova Pro, Arctis 7+), a Modern family mouse or a
+Rival 600) get the support the project inherited for them from
 other developers, none of it tested on hardware by this project, **writes to the
 device's own memory included**: a wrong one can leave a device unusable. A device nobody has worked on stays as
 it was: a generic keyboard gets its lighting only, a generic headset or an unknown mouse is refused. The window, the daemon and the command line

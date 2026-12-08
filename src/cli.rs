@@ -56,7 +56,7 @@ pub(crate) enum Commands {
         action: HeadsetAction,
     },
 
-    /// Control Modern-family mice: Aerox, Prime Mini/Wireless, Rival 3 Gen 2, Rival 5. Not tested end to end, so no mouse is on the whitelist: refused
+    /// Control Modern-family mice (Aerox, Prime Mini/Wireless, Rival 3 Gen 2, Rival 5) and the Rival 600. Not tested end to end, so no mouse is on the whitelist: refused outside unsafe mode
     Mouse {
         #[command(subcommand)]
         action: MouseAction,

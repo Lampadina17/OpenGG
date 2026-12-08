@@ -583,7 +583,7 @@ Every row below is a **correction or refinement**, not a promotion: the status s
 | `0x40` = `Apex2023Direct` | **confirmed layout** for `0x1628`: `00 40 <len> [hid R G B]×n`, max 91 blocks, 645-byte feature report. GG sends 84 (zone `all` minus `0x32`). |
 | `0x61` = `Apex2023DirectWireless` | on `0x1628`, `0x61` is the **actuation threshold** command (`00 38 61 <count> <layer> …`). The wireless direct frame is `0x21 \| 0x40 = 0x61` — right value, wrong family: it belongs to the wireless base, not to `0x1628`. |
 | `0x4B` = `Apex2023Init` | **no `0x4B` anywhere** in the `0x1628` file set. Consistent with "GG does not send it". |
-| `0x2D` = `ActuationControl` | **no `0x2D`** in the `0x1628` file set; the repo's own hardware test ("no-op") agrees. |
+| `0x2D` = `ActuationControl` | **no `0x2D`** in the `0x1628` file set. (The repo's 2026-10-21 "no-op" test is void: the report ID was doubled.) |
 | `0x31` = `Apex2024Thresholds` | `0x31` is the threshold opcode of the **legacy** family (`base_apex_pro`, count `0x47` = 71 keys, 643-byte report). On `0x1628` the equivalent frame is `00 38 61 44 00 …` with 68 keys. |
 | `0x41` = `ApexProfileVolatile` | on `0x1628`, `0x41` is **`clear_direct_write`**. The volatile flag of that family is **`0x34`**. `0x41 = set_profile_volatile` is the **legacy** family. |
 | `0x6C` = `OnboardDriverMode` | legacy family only (`start_driver_mode` / `end_driver_mode`). Absent from the `0x1628` set. |
@@ -1197,7 +1197,7 @@ interprets the `.lisp` specifications, so the tables above remain the authoritat
 
 ## 12. Open questions
 
-1. Does the `0x1628` answer a profile **read-back**? The file defines the whole pull
+1. **Answered upstream** (fw 1.19.7, 2026-11-10: all five slots, CRC matching; tested upstream, not here): yes. Does the `0x1628` answer a profile **read-back**? The file defines the whole pull
    path (`00 83 01 …`, 25 chunks), but the repo's Frida trace saw zero GET_FEATURE
    transfers. Either GG never calls it or the firmware ignores it.
 2. What does the device answer to `00 B1`, `00 02 01 <id>` and `00 B2 <slot>`? The

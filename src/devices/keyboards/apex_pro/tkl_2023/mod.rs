@@ -175,7 +175,7 @@ pub enum AnalogSetting {
 }
 
 impl AnalogSetting {
-    /// The shape closest to what was confirmed on hardware (upstream, `0x1628`, 2026-10-25, one distance on every
+    /// The shape closest to what was tested on hardware upstream (not here; `0x1628`, 2026-10-25, one distance on every
     /// key): a primary-layer `38 61` frame with one distance from GG's table for every analog key. Upstream sent
     /// only `0.1 mm`; the other distances use the same frame and GG's own table. Per-key frames (`set-key`), the
     /// second layer and the other settings are `[EXPERIMENTAL]` and need unsafe mode.
@@ -906,7 +906,7 @@ impl ApexProTkl2023 {
         )?;
         if !setting.is_confirmed() && !crate::devices::whitelist::unsafe_mode() {
             return Err(crate::Error::DeviceCommunication(
-                "only one actuation distance for every key is confirmed on hardware; single keys, the second layer, \
+                "only one actuation distance for every key was tested on hardware (upstream, not here); single keys, the second layer, \
                  release mode, rapid trigger and rapid tap need unsafe mode [EXPERIMENTAL]"
                     .to_string(),
             ));

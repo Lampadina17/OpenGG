@@ -152,8 +152,8 @@ pub enum CommandCode {
     /// for levels 1 and 4 (1000, 125 Hz); [EXPERIMENTAL] for levels 2 and 3 and on every other PID.
     MousePollRateQuery = 0xAB,
     /// [EXPERIMENTAL] Modern-family mouse DPI stages, see [`MouseDpiStagesCommand`]. A tag, never a wire byte: the wire opcode is
-    /// the model's DPI opcode (0x34 on the Rival 3 Gen 2, the only model it is built for), which already belongs to
-    /// [`CommandCode::SetProfileVolatile`]. From rivalcfg. Tested upstream on `0x1870` (contributor, Linux, 2026-11-17/18)
+    /// the model's DPI opcode (0x34 on the Rival 3 Gen 2, the only model it is built for), a byte no
+    /// `CommandCode` names here. From rivalcfg. Tested upstream on `0x1870` (contributor, Linux, 2026-11-17/18)
     /// for 2 stages with the first active and 4 with the second active (the four survived a replug); [EXPERIMENTAL] for
     /// other counts and active stages.
     MouseDpiStages = 0xFE,

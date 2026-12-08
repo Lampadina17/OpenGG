@@ -149,10 +149,10 @@ Experimental (see `docs/opengg/reference/protocol-status.md`). Code: `src/device
 ### Mice: Modern family [EXPERIMENTAL]
 
 Source: a community fork derived from rivalcfg (data licensed WTFPL/GPL, reimplemented here from the facts, with
-our own test vectors). Nothing here has been run from `opengg` on hardware, so every command is Experimental (see
+our own test vectors). Nothing here has been run on hardware in this repository; upstream tested the wired Rival 3 Gen 2 `0x1870`, so every command is Experimental (see
 `docs/opengg/reference/protocol-status.md`). Code: `src/devices/mice/` (`modern.rs` holds the per-PID table
 `MOUSE_MODELS`, `dpi_tables.rs` the sensor code tables) and the `Mouse*Command` types in
-`src/devices/hid_reports.rs`. CLI: `opengg mouse status | dpi <value> | poll-rate <hz> | color <name|hex>`.
+`src/devices/hid_reports.rs`. CLI: `opengg mouse status | dpi <values> [--active n] [--preset n] [--yes] | poll-rate <hz> | color <name|hex> [--zone n] | info [--poll-rate] | save --yes` (the save on the Rival 600 only).
 
 Supported (24 PIDs): Aerox 3 `0x1836`; Aerox 3 Wireless `0x1838` (2.4 GHz), `0x183A`, `0x1878`, `0x187A`;
 Aerox 5 `0x1850`; Aerox 5 Wireless `0x1852`, `0x1854`, `0x185C`, `0x185E`, `0x1860`, `0x1862`; Aerox 9 Wireless
@@ -175,12 +175,12 @@ scope belongs to this family in the fork; none was dropped.
   same padding. Wireless Aerox and Prime Wireless: `01 <zone>`. Prime Mini: `00`. A receiver PID sends `61`.
 - Battery: `00 92` (`D2` on a receiver PID) on wireless models; reply byte 1 is bit 7 charging, low bits charge
   in 5 percent steps plus one. Levels outside 0-100 decode as unknown.
-- Never implemented: the save command `11 00` (writes to the mouse's on-board memory). `opengg` sends no
-  save, so whether a setting survives a power cycle is unknown.
+- Never implemented on this family: the save command `11 00` (writes to the mouse's on-board memory). Upstream
+  saw the wired Rival 3 Gen 2 keep its DPI stages after a replug without it; colour and polling rate did not stay.
 
-Skipped on purpose: reactive and rainbow effects, button mapping, multi-stage sensitivity presets, brightness,
-sleep and dim timers, firmware queries. Not covered, other command sets: Prime and Prime+ (`0x182E`, `0x182C`,
-`0x182A`, `0x1856`), Rival 3 / Rival 3 Wireless, the older Rival (95-710), Sensei (310, TEN, [RAW]), Kana v2 and
+Skipped on purpose: reactive and rainbow effects, button mapping, multi-stage sensitivity presets on models other
+than the Rival 3 Gen 2, brightness, sleep and dim timers. Not covered, other command sets: Prime and Prime+ (`0x182E`, `0x182C`,
+`0x182A`, `0x1856`), Rival 3 / Rival 3 Wireless, the older Rival (95-710; the Rival 600 has its own rivalcfg profile, `src/devices/mice/rival600.rs`), Sensei (310, TEN, [RAW]), Kana v2 and
 Kinzu v2.
 
 ---
@@ -194,11 +194,13 @@ Commands replayed on hardware from this project:
 - the screener frame `gamesense_oled_display` (`0x61`, one 643-byte feature report) on an Apex Pro 2024
   (`0x1640`), 2026-11-15: the icon and the figures of the System Monitor appeared across the whole panel,
   with no status bar over them. Confirmed on hardware;
+- the `0x3A` lighting frame on the Apex Pro (2024) `0x1640` (the owner's board, fw 4.16.8, Windows, in use
+  before 2026-12-08), and `disable_gamesense_oled` (`0x69`) on the same board, 2026-12-08. Confirmed on hardware;
 - the legacy Apex on-board profile frames on an Apex 7 (`0x1612`) under Linux, 2026-10-20 - `90` firmware
   poll, `85` pull, `83` payload read, `88` file open, `03 00` resource-buffer write, `05` push, `EB` commit,
   `89` profile deploy. These are **confirmed** on that model.
 
-Every other code below is untested here.
+Every other code below is untested here (some were tested upstream, not here: see `docs/opengg/reference/protocol-status.md`).
 
 ### Control endpoint
 
@@ -213,24 +215,24 @@ Interface 4 is vendor page `0xFFC1`, input only. The full 10-collection list is 
 
 Keyboard output reports are 65 bytes: report ID `0x00`, command byte, data, zero padding
 (`KEYBOARD_REPORT_SIZE`). Headset reports are 64 bytes without a report ID. Lighting frames for the
-2023/2024 Apex Pro TKL family are feature reports (645 bytes on `0x1628`, 643 on the other models).
+2023/2024 Apex Pro TKL family are feature reports (645 bytes on `0x1628`, 513 on `0x1634`, `0x161E`, `0x1620` and `0x1648`, 643 on the other models).
 
 ### Command codes
 
 | Code | Name in code | Status | Notes |
 |------|--------------|--------|-------|
-| `0x09` | `Apply` | `[EXPERIMENTAL]` | `[00 09 00 ..]`. Code comments say it makes the 2023 controller fall back to its stored profile, so `ApexProTkl2023::apply()` skips it in direct mode. |
+| `0x09` | `Apply` | `[EXPERIMENTAL]` | `[00 09 00 ..]`. Code comments say it makes the 2023 controller fall back to its stored profile, so `ApexProTkl2023::apply()` skips it in direct mode. Since 2026-12-08 `GenericKeyboard::initialize()` / `apply()` no longer send it either (a flash save in several GG specs). |
 | `0x21` | `RgbControl` | `[EXPERIMENTAL]` | `[00 21 zone R G B ..]`, zone `0xFF` = all. Does nothing on the Apex 3 TKL (issues #173, #257). Not used on `0x1628`: zone colours go through the `0x40` frame (first colour only). |
 | `0x22` | `Brightness` | `[EXPERIMENTAL]` | `[00 22 level ..]`, level 0-100. Not sent to the Apex 3 TKL (OpenRGB's 8-zone dialect reads `0x22` as rainbow wave). GG scales RGB in software on `0x1628`. |
 | `0x23` | `PerKeyRgb` | `[PLACEHOLDER]` | Real per-key command for non-2023 models is unknown. |
 | `0x23` | `Apex8ZoneBrightnessCommand` | `[EXPERIMENTAL]` | Apex 3 TKL brightness `[00 23 level ..]`, level `0x00`-`0x10` scaled from 0-100 (OpenRGB `SteelSeriesApex8ZoneController`). Sent by `rgb brightness` on `0x1622`. |
 | `0x25`, `0x26` | `ReactiveMode`, `ColorShift` | `[EXPERIMENTAL]` | Enum values only; the uncalled `Apex3Tkl` helpers (and the `0x24` OSD helper) were removed on 2026-10-15. |
-| `0x2D` | `ActuationControl` | `[EXPERIMENTAL]` | `[00 2D value ..]`, value 1-40 = 0.1-4.0 mm (`ActuationCommand`). Sent by `opengg actuation`. GG does not use it; it writes actuation through the on-board profile blob (capture note). |
-| `0x40` | `Apex2023Direct` | `[EXPERIMENTAL]` | Lighting frame `40 54 [usage R G B] x84`, feature report. Used for `rgb color` and `rgb perkey` on `0x1628`. See the capture note. The Apex 9 TKL `0x1634` and Apex 9 Mini `0x1620` take the same frame in a 513-byte report (127 entries fit, 112 are sent, count byte `0x70`) with no `0x4B` init, `[EXPERIMENTAL]`, community fork, untested. |
-| `0x3A` | `ApexGen1Direct` | `[EXPERIMENTAL]` | Original Apex Pro `0x1610` direct frame: 643-byte feature report `00 3A N [usage R G B] xN` on interface 1, no init (OpenRGB `SteelSeriesApexController`, Gen 1). Untested here (issue #283). The same frame is routed to Apex 5 `0x161C`, Apex 7 TKL `0x1618`, Apex Pro TKL `0x1614` and Apex Pro (2024) `0x1640` from a community fork's table: unverified, never run on hardware. |
+| `0x2D` | `ActuationControl` | `[EXPERIMENTAL]` | `[00 2D value ..]`, value 1-40 = 0.1-4.0 mm (`ActuationCommand`). Sent by `opengg actuation` on models other than `0x1628` (which gets GG's `38 61`) and `0x1640` (refused). GG does not use it; it writes actuation through the on-board profile blob (capture note). |
+| `0x40` | `Apex2023Direct` | `[EXPERIMENTAL]` | Lighting frame `40 54 [usage R G B] x84`, feature report. Used for `rgb color` and `rgb perkey` on `0x1628`. See the capture note. The Apex 9 TKL `0x1634` takes the same frame in a 513-byte report (127 entries fit, 112 are sent, count byte `0x70`); the Apex 9 Mini `0x1620` and the Apex Pro Minis `0x161E` / `0x1648` take it in a 513-byte report with the 61-key Mini layout (US keys only). None of them gets a `0x4B` init; `[EXPERIMENTAL]`, untested. The Apex Pro TKL (2024) Cyber `0x1660` and Steel `0x1662` take the `0x1642` path (`0x4B` init, then the 643-byte frame), untested. |
+| `0x3A` | `ApexGen1Direct` | `[EXPERIMENTAL]` | Original Apex Pro `0x1610` direct frame: 643-byte feature report `00 3A N [usage R G B] xN` on interface 1, no init (OpenRGB `SteelSeriesApexController`, Gen 1). Untested here (issue #283). The same frame is routed to Apex 5 `0x161C`, Apex 7 TKL `0x1618`, Apex Pro TKL `0x1614` and Apex Pro (2024) `0x1640` from a community fork's table, and to the Apex 5 (2024) `0x1650` from an upstream user report (issue #339). **Confirmed** on the `0x1640` (the owner's board, fw 4.16.8, Windows); tested upstream, not here, on the `0x1614`; untested on the others. |
 | `0x8E` | `ApexMDirect` | `[EXPERIMENTAL]` | Apex M750 `0x0616` direct frame, 513-byte feature report on interface 2: header `00 00 00 01 8E 01 03 06 16`, then 132 `R G B` slots from index 9. The slot-to-key map is unknown, so `opengg` fills every slot (solid colour and off only). Community fork, untested (issue #276). |
 | `0x01` | `ApexMEnable` | `[EXPERIMENTAL]` | Apex M750 enable sequence, three 513-byte feature reports sent once before the first frame, all zero but (index 0 is the report ID): `[4]=01 [6]=85`; `[4]=03 [5]=01 [7]=FF`; `[4]=01 [6]=85 [7]=FF`. `0x01` is only byte 4 of the first and third; the three share no leading byte. Community fork, untested. |
-| `0x4B` | `CommandCode::Apex2023Init` (`DirectInitCommand`) | `[EXPERIMENTAL]` | Init feature report from OpenRGB, sent before direct frames on 2023/2024 models except `0x1628` (GG does not send it). |
+| `0x4B` | `CommandCode::Apex2023Init` (`DirectInitCommand`) | `[EXPERIMENTAL]` | Init feature report from OpenRGB, sent once before the first direct frame on the Apex Pro TKL Gen 3 `0x1642`, the 2024 Cyber / Steel `0x1660` / `0x1662`, the `0x1614` on Gen 3 firmware and the wireless TKLs. Not sent to `0x1628`, `0x1640`, `0x1634` or the Minis. GG sends it to no keyboard. |
 | `0x61` | `CommandCode::Apex2023DirectWireless` (`DirectFrameCommand`) | `[EXPERIMENTAL]` | Direct frame ID for the wireless models. A code comment reports it working on Gen 3 wireless (`0x1644`/`0x1646`); no test record in this repo. |
 | `0x83` | `OnboardBufferRead` | confirmed (`0x1612`) | `83 \| 00 \| buffer offset u16 \| size u16` feature report, answered by the 642-byte `GET_REPORT` read-back. Reads a profile slot (`opengg onboard read`). |
 | `0x85` | `OnboardPayloadPull` | confirmed (`0x1612`) | `85 \| 00 \| file id u16 \| file offset u32 \| size u16`: file into the resource buffer. Answered only by the keyboard's ordinary input report (flow control). |
@@ -240,10 +242,20 @@ Keyboard output reports are 65 bytes: report ID `0x00`, command byte, data, zero
 | `0xEB` | `OnboardFileCommit` | confirmed (`0x1612`) | `eb \| 1-based profile id`: commit the slot after the last push; no write-specific answer. |
 | `0x89` | `OnboardProfileDeploy` | confirmed (`0x1612`) | `89 \| 1-based profile id`: GG's `load_profile`; the keyboard runs the slot named. Send it 250 ms after a commit - right after `eb` it can do nothing. |
 | `0x90` | `OnboardFirmwareVersion` | confirmed (`0x1612`) | `90 \| source` (`00` keyboard, `01` LED controller), answered with the ASCII firmware version on the interrupt endpoint. |
+| `0x38` | `AnalogKeys` (`AnalogKeyCommand`) | `[EXPERIMENTAL]` | `00 38 <sub>` on `0x1628` only: `38 61` actuation, `38 62` release mode, `38 65` rapid-trigger sensitivity, `38 66` / `38 67` rapid tap (GG spec `apex_pro_tkl_2022`). Tested upstream (`38 61`, one distance), not here; unsafe mode. Also tag `00 38 83 00 <640>`, the on-board OLED image. |
+| `0x1F` | `Apex2023Oled` (`Apex2022DisplayCommand`) | `[EXPERIMENTAL]` | `00 1F 81 <640>` OLED direct write, `00 1F 82` OLED reset, `0x1628` only (`opengg oled`). Tested upstream, not here. |
+| `0x41` | `Apex2023DirectClear` (tag `0xF7`) | `[EXPERIMENTAL]` | `00 41` leaves direct lighting mode (`opengg rgb release`), `0x1628` only. Tested upstream, not here. |
+| `0xF2`, `0xF5` | `DeviceQueryCommand` (tags `0xFB` / `0xFC`) | `[EXPERIMENTAL]` | Layout and region queries, answered `00 <F2\|F5> <err> <id>` (`opengg device info`). Tested upstream on `0x1628`, not here. |
+| `0xB7` | `MacroReadCommand` (tag `0xFA`) | `[EXPERIMENTAL]` | `00 B7 <offset u16> <len u16>` in 4-byte events, 16 chunks (`opengg device macros`). Tested upstream on `0x1628`, not here. |
+| `0x35` | `MetaToggle` | `[EXPERIMENTAL]` | `00 35 <hid>`: the SteelSeries key (`opengg device meta-key --yes`). Never sent on hardware. |
+| `0x75` | `RegionWrite` | `[EXPERIMENTAL]` | `00 75 <id>`, writes flash (`opengg device region --yes`). Never sent on hardware. |
+| `0x0B`, `0x0A` | `Apex3Command` (tag `0xF5`) | `[EXPERIMENTAL]` | Apex 3 `0x161A`: `00 0B 00 <RGB x10>` colours, `00 0A 00 <0..=100>` brightness, 33-byte output reports. Untested. |
+| `0x69` | `ScreenCommitCommand` (`disable_gamesense_oled`) | confirmed (`0x1640`) | Gives the OLED back to the keyboard, 2026-12-08. |
 | `0x6C` | `OnboardDriverMode` | `[EXPERIMENTAL]` | `6c 00 01` on GG's device open, `6c 00 00` on session close. Nothing in `opengg` sends it. |
 
-No actuation read-back command is known. `src/bin/discover_actuation.rs` probed `0x00`-`0xFF` on
-2026-05-27 without a reply. GG may read the profile back at startup (open, `roadmap.md` P2).
+No single-setting actuation read-back is known: `src/bin/discover_actuation.rs` probed `0x00`-`0xFF` on
+2026-05-27 without a reply. The whole profile reads back on `0x1628` with GG's `00 83 01` (`Gen3ProfileReadCommand`,
+`opengg onboard gen3-read`), tested upstream, not here.
 
 ### Zones
 

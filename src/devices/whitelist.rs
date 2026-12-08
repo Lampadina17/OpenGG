@@ -8,7 +8,7 @@
 //! model end to end and adds it here.
 //!
 //! **Unsafe mode** lifts the whitelist for the devices someone has worked on: a keyboard with a class of its own
-//! ([`keyboard_class`] is not `Generic`), a headset of the Nova 7 family, a mouse of the Modern family. Those get the
+//! ([`keyboard_class`] is not `Generic`), a headset of the Nova table (Nova 4/5/7, Nova Pro, Arctis 7+), a mouse of the Modern family or a Rival 600. Those get the
 //! whole support the project inherited for them, untested on hardware, persistent writes included. A device nobody
 //! has worked on (a generic keyboard, a generic headset, an unknown mouse) stays where it was: lighting only, or
 //! refused. It is off by default, turned on by the user (`unsafe_mode = true` in

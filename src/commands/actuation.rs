@@ -121,7 +121,7 @@ pub(crate) async fn cmd_actuation(manager: &DeviceManager, action: ActuationActi
         // No APPLY/initialize: GG sends neither around these frames.
         let reply = keyboard.send_analog_setting(&setting)?;
         println!(
-            "Sent (from GG's device spec; only `38 61` layer 0 is confirmed on hardware, anything else is \
+            "Sent (from GG's device spec; only `38 61` layer 0 was tested, upstream and not here; anything else is \
              [EXPERIMENTAL]); whether it survives unplugging is unknown"
         );
         match reply {

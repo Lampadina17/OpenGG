@@ -14,9 +14,10 @@ use crate::devices::product_ids::*;
 /// The class is what answers the on-board profile protocol: [`Keyboard::onboard_codec`](super::Keyboard) is a
 /// property of the class discovery built, so a keyboard only reads a profile off the board when its product ID is
 /// built as the class that speaks the protocol. `Apex7` is the on-board class, and it is built for the board the
-/// frames are known from and for nothing else - the `0x1614` / `0x1616` / `0x1618` platform siblings keep lighting
-/// only and answer no codec, because nobody has read an answer from them. `0x1614` and `0x1618` are built as
-/// `ApexProTkl2023` for their `[EXPERIMENTAL]` direct lighting frame, which answers no codec either.
+/// frames are known from and for nothing else. The `0x1614` / `0x1616` / `0x1618` platform siblings are not built as
+/// `Apex7`; `0x1614` and `0x1618` are built as `ApexProTkl2023` for their `[EXPERIMENTAL]` direct lighting frame, and
+/// that class passes through the codec the generic driver answers for their family (Apex Pro, Apex 7; untested:
+/// nobody has read an answer from them). `0x1616` answers none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyboardClass {
     Apex3,

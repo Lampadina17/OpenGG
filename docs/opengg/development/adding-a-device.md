@@ -35,7 +35,8 @@ settings were tested and which remain unknown.
    report type, length, byte layout and open questions in
    `docs/reconstructed/captures/<device>.md`.
    [The Apex Pro TKL 2023 notes](../../reconstructed/captures/apex-pro-tkl-2023.md) are an example.
-2. Register the device in `src/devices/mod.rs` and `src/devices/discovery.rs`.
+2. Register the PID in `src/devices/mod.rs`. A keyboard gets its class, frame and interface as one row of
+   `KEYBOARD_MODELS` in `src/devices/keyboards/models.rs`; other devices are wired in `src/devices/discovery.rs`.
    Build reports with typed helpers in `src/devices/hid_reports.rs`, not guessed bytes.
 3. Add critical regression tests for report layouts, invalid inputs and safety gates.
    Label unqualified paths `[EXPERIMENTAL]`; see [protocol-status.md](../reference/protocol-status.md).

@@ -51,7 +51,8 @@ The page (`src-tauri/frontend/keymap/page.js`) calls four commands of `src/gui/k
 `full_support` for a keyboard on the whitelist (`src/devices/whitelist.rs`); for any other keyboard `main.js` disables the tabs marked
 `data-tested-only` (Keybind, OLED) and shows the `#untested-banner` note. Beneath the window the same whitelist
 holds: `DeviceManager::open_keyboard` wraps every keyboard off it in `Untested`, which passes the lighting and
-refuses the rest, and `open_headset` and `open_mouse` refuse every device off it.
+refuses the rest, and `open_headset` and `open_mouse` refuse every device off it. Unsafe mode lets the devices
+someone has worked on through (`is_allowed_*` in `src/devices/whitelist.rs`).
 
 The Devices page shows a model's picture from `src-tauri/frontend/devices/` (`DEVICE_PICTURES` in `main.js`,
 by product ID). The Apex Pro TKL Gen 3 pictures are there for whoever tests that model end to end and adds it to

@@ -132,10 +132,16 @@ Lighting is the only part replayed from `ssgg` so far (one solid red, 2026-10-14
    frame on `0x1628`. If yes: update `docs/opengg/reference/protocol-status.md`, the code labels and the docs in one
    commit naming "Apex Pro TKL 2023 (wired, PID 0x1628)" and the test date.
 
-## P2. Apex Pro TKL 2023 wired: actuation and profile (blocked on read-back, now confirmed permanent)
+## P2. Apex Pro TKL 2023 wired: actuation and profile
 
-`ssgg actuation` sends the experimental `0x2D` command; confirmed no-op on hardware (owner, 2026-10-21: no
-feel or GG-visible change). GG instead rewrites the 12,500-byte on-board profile, and a live HID trace of the
+**Changed 2026-12-08.** The 2026-10-21 "no-op" test of `0x2D` below went through the generic write that doubled the
+report ID, so it says nothing about `0x2D`. GG's own specification has a live actuation frame (`00 38 61`) and a
+profile read (`00 83 01`); upstream tested both on `0x1628` (2026-10-25, 2026-11-10) and they are ported,
+`[EXPERIMENTAL]`, tested upstream and not here, unsafe mode only. Writing the profile stays unwired until a write
+sequence is confirmed on hardware. The text below is the state before the port.
+
+`ssgg actuation` sent the experimental `0x2D` command (owner, 2026-10-21: no feel or GG-visible change, report ID
+doubled). GG instead rewrites the 12,500-byte on-board profile, and a live HID trace of the
 engine (2026-10-21, see `docs/reconstructed/captures/apex-pro-tkl-2023.md`, "Live HID trace and engine memory
 read") found **no `GET_FEATURE` transfer at all** over a minute that included the owner viewing GG's own
 actuation page - GG's UI reads its cached config, never the board. This is not a gap in `ssgg`'s HID coverage;

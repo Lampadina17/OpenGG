@@ -78,7 +78,7 @@ device bug.
 
 | Message | Meaning |
 |---------|---------|
-| "the selected keyboard answers no on-board profile codec" | The model does not implement the protocol (for example Apex Pro TKL 2023 `0x1628`). |
+| "the selected keyboard answers no on-board profile codec" | The model does not implement the protocol (for example Apex Pro TKL 2023 `0x1628`, which reads its profile with `opengg onboard gen3-read` instead). |
 | "more than one keyboard answers…" | Pass `--device <PID>`; two keyboards of the same model stay ambiguous. |
 | "backup is restricted to Apex Pro 2024 (0x1640)" | The CLI backup path is intentionally limited to that model. |
 | "pass --yes to send it" | A write requires explicit authorisation. |

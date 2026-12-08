@@ -38,7 +38,9 @@ the test keyboard; the Keybind page then draws ANSI.
 Writing is on in every build; see [Desktop app](../guides/desktop-app.md#keybind-page).
 
 OpenGG works from a whitelist (`src/devices/whitelist.rs`): only devices tested end to end get more than the lighting. Today that is
-this keyboard. Every other keyboard below gets the lighting only; headsets and mice get nothing. The code they
+this keyboard. Every other keyboard below gets the lighting only; headsets and mice get nothing. With unsafe mode on, keyboards
+with a class of their own, the headsets of the Nova table and the Modern and Rival 600 mice get the support they
+inherited (see [configuration](../guides/configuration.md)). The code they
 inherited stays in the tree, and the comparison with GG below is where testing one should start.
 
 ## Keyboards
@@ -55,7 +57,7 @@ specification gives the PID: `macho` (the frames `88`/`03`/`05`/`EB`/`89`) or `a
 | `0x1644` | Apex Pro TKL Wireless Gen 3, receiver | `apex_pro_tkl_wireless_2024_dongle` | apex_2022 wireless | Matches (`0x61`); OpenGG adds a `0x4B` init GG does not send | A code note records `0x61` working on hardware |
 | `0x1646` | Apex Pro TKL Wireless Gen 3, cable | `apex_pro_tkl_wireless_2024_keyboard` | apex_2022 wireless | **Differs**: OpenGG `0x61`, GG `0x21` | Same code note |
 | `0x1648` | Apex Pro Mini Gen 3 | `apex_pro_mini_2024` | apex_2022 | Matches (`0x40`, 513 bytes, Mini layout, US keys only) since 2026-12-08 | — |
-| `0x1628` | Apex Pro TKL (2023) | `apex_pro_tkl_2022` | apex_2022 | **Tested** (solid colour, one per-key frame); matches GG (`0x40`, 645 bytes) | Actuation command `0x2D` is a no-op: GG writes the profile instead |
+| `0x1628` | Apex Pro TKL (2023) | `apex_pro_tkl_2022` | apex_2022 | **Tested** (solid colour, one per-key frame); matches GG (`0x40`, 645 bytes) | `[EXPERIMENTAL]` live actuation (`38 61`), profile read (`83 01`), OLED and device queries from GG's spec, tested upstream, not here; unsafe mode |
 | `0x1630` | Apex Pro TKL Wireless (2023), receiver | `apex_pro_tkl_wireless_dongle` | apex_2022 wireless | Matches (`0x61`), plus a `0x4B` init GG does not send | — |
 | `0x1632` | Apex Pro TKL Wireless (2023), cable | `apex_pro_tkl_wireless_keyboard` | apex_2022 wireless | **Differs**: OpenGG `0x61`, GG `0x21` | — |
 | `0x161E` | Apex Pro Mini (2022) | `apex_pro_mini` | apex_2022 | Matches (`0x40`, 513 bytes, Mini layout, US keys only) since 2026-12-08 | — |
@@ -79,7 +81,7 @@ Brightness: the generic driver sends `0x22`. GG's `macho` keyboards use `0x24`, 
 generic models above is not GG's. The Apex Pro (2023/Gen 3) driver scales the colours instead, which needs no
 brightness command.
 
-The models marked **Differs** use the generic driver (`KeyboardClass::Generic` in `src/devices/discovery.rs`).
+The models marked **Differs** use the generic driver (`KeyboardClass::Generic` in `src/devices/keyboards/models.rs`).
 Routing them to the `0x3A` or `0x40` frame OpenGG already builds would bring them in line with GG.
 
 ## Headsets
@@ -88,9 +90,14 @@ Routing them to the `0x3A` or `0x40` frame OpenGG already builds would bring the
 |------|-------|----------|
 | `0x2202`, `0x2206`, `0x220A`, `0x223A`, `0x227A` | Arctis Nova 7, 7X, 7P, Diablo IV, WoW | Matches GG's specification (`base_arctis_nova_7_tx`): sidetone `0x39`, mic volume `0x37`, auto-off `0xA3`, status `0xB0` |
 | `0x2298`, `0x22A1`, `0x22A4`, `0x22A7` | Nova 7P Gen 2 transmitter, Nova 7 / 7X / 7P "upgrade" ids | In GG 125: `0x2298` is `arctis_nova_7p_gen2_tx` (`base_arctis_nova_7_gen2_tx`); `0x22A1` and `0x22A7` are "upgrade" transmitters; `0x22A4` is the Nova 7X upgrade **receiver** (the headset side, firmware only), so settings sent to it do not match GG. The Gen 2 set keeps `0x37`, `0x39`, `0xA3`, `0xB0` |
-| Other Arctis and Nova PIDs | Arctis 1/5/7/9/Pro, Nova 1/3/5/Pro, Nova Pro Omni | Listed by `opengg devices`; never written |
+| `0x227E`, `0x22AB` | Nova 7 Gen 2, Nova 7 WoW upgrade | `base_arctis_nova_7_gen2_tx`, percent battery. `0x227E` tested upstream (Linux, 2026-10-25), not here |
+| `0x12F2`, `0x12F6` | Arctis Nova 4, 4X | GG's `arctis_nova_4_tx`: byte-identical to the Nova 7 TX |
+| `0x2232`, `0x2253`, `0x2264`, `0x2269`, `0x226D` | Nova 5, 5X, 5X White, Nova 3 Wireless, 3X Wireless | Sidetone `0..=10`, mic `0..=15`, a gap byte before the battery; no ChatMix on `0x2232` (upstream report) |
+| `0x12CB`, `0x12CD`, `0x12FA`, `0x12E0`, `0x12E5`, `0x225D`, `0x12EC` | Nova Pro (wired, Xbox, V2), Nova Pro Wireless (and Xbox, white), Nova 3 | Report ID `06`; battery `06 b7` on the wireless ones; mic `1..=10`; auto-off not sent |
+| `0x220E`, `0x2212`, `0x2216`, `0x2236` | Arctis 7+, 7P+, 7X+, 7+ Destiny 2 | Battery `0..=5`, mic `1..=7` |
+| Other Arctis and Nova PIDs | Arctis 1/5/7/9/Pro, Nova 1, Nova Pro Omni | Listed by `opengg devices`; never written |
 
-No headset is tested on hardware.
+No headset is tested here; upstream tested the Nova 7 Gen 2 `0x227E`. Every headset needs unsafe mode.
 
 ## Mice
 
@@ -106,9 +113,11 @@ a 2.4 GHz receiver.
 | `0x1840`, `0x1842` | Prime Wireless | Matches GG's specification |
 | `0x183C`, `0x183E` | Rival 5, Rival 5 Destiny 2 | Matches GG's specification (no battery) |
 | `0x1870` | Rival 3 Gen 2 | Matches GG's specification (`rival-3-v2`): DPI `0x34` (`batch_xy_resolution`), colour `0x21`, polling `0x2B` |
+| `0x1724`, `0x172E` | Rival 600, Rival 600 Dota 2 | rivalcfg's `rival600` profile (interface 0): DPI presets, polling rate, colour per LED, `mouse save --yes`; `0x1724` tested upstream (Linux, 2026-11-25 to 12-04), not here |
 | `0x1824`, `0x182C`, `0x182E` | Rival 3, Prime+, Prime | Not driven: GG uses other bytes (`0x03`/`0x05`, `0x61`/`0x11`), and OpenGG leaves them alone |
 
-No mouse is tested on hardware. Saving to the mouse's memory (`11 00`) is not implemented.
+No mouse is tested here; upstream tested the wired Rival 3 Gen 2 and the Rival 600 `0x1724`. Every mouse needs unsafe
+mode. Saving to the mouse's memory (`11 00`) is not implemented on the Modern family; the Rival 600 has its own save.
 
 ## How detection works
 

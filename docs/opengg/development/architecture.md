@@ -61,12 +61,13 @@ the experimental label itself does not imply a safety gate.
 
 ```text
 devices/mod.rs           VID/PID tables, DeviceInfo, DeviceManager, deduplication,
-                         zone counts, keyboard classes, control-endpoint ranking
+                         zone counts, control-endpoint ranking
 devices/discovery.rs     hot-plug events, fingerprints, onboard-candidate selection
 devices/hid_reports.rs   report builders and command codes
-devices/keyboards/       per-family drivers and the on-board profile stack
+devices/keyboards/       per-family drivers, the on-board profile stack, and models.rs
+                         (KEYBOARD_MODELS: class, frame and interface per keyboard PID)
 devices/headsets/        generic headset plus nova7.rs
-devices/mice/            modern.rs and dpi_tables.rs
+devices/mice/            modern.rs, dpi_tables.rs and rival600.rs
 ```
 
 The keyboard stack is layered so a protocol change does not reach the CLI:
@@ -90,7 +91,7 @@ plug and by `device_state.json`.
 |--------|----------------|
 | `cli.rs` | clap types; the authoritative command names, options and defaults. |
 | `main.rs` | dispatch, device-manager construction, the `cmd_*` handlers that stayed in the binary. |
-| `commands/` | `onboard`, `screen`, `stats`, `diagnostics`, `performance`, `app`, `gui`. |
+| `commands/` | `onboard`, `actuation`, `device`, `mouse`, `oled`, `screen`, `stats`, `diagnostics`, `performance`, `app`, `gui`. |
 | `daemon.rs` | long-running device loop, hot plug, lighting animation, screen writer, GameSense. |
 | `autostart.rs` | Windows `Run` entry, console hiding, Linux no-op status. |
 | `instance.rs` | Per-login single-instance claim for the daemon. |

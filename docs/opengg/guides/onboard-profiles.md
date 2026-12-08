@@ -17,7 +17,7 @@ codec:
 |--------|-------------|-------|
 | Apex 7 | `0x1612`, `0x1618`, `0x1652` | Apex 7 payload layout |
 | Apex Pro | `0x1610`, `0x1614`, `0x1640` | Apex Pro payload layout |
-| Apex Pro TKL 2023 and its wireless variants (`0x1628`, `0x1630`, `0x1632`) | — | **No codec**: lighting only |
+| Apex Pro TKL 2023 and its wireless variants (`0x1628`, `0x1630`, `0x1632`) | — | **No codec**. The `0x1628` has a read of its own, `opengg onboard gen3-read` (`[EXPERIMENTAL]`, unsafe mode) |
 | Everything else | — | No codec |
 
 `opengg onboard` selects the keyboard itself. With one candidate it uses it; with more

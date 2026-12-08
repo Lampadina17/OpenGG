@@ -23,8 +23,9 @@ Sonar integration.
 Use `rg --files src/` for the full tree. Non-obvious entry points:
 
 ```
-src/main.rs                    main() and the active cmd_* handlers (rgb, profile, headset, mouse, remap, ...)
-src/commands/                  moved cmd_* families: onboard.rs, performance.rs, diagnostics.rs
+src/main.rs                    main() and the cmd_* handlers that stayed there (rgb, profile, headset, remap, ...)
+src/commands/                  cmd_* families out of main.rs: onboard, actuation, device, mouse, oled, screen,
+                               stats, diagnostics, performance, app, gui
 src/input/                     feature `remap`: key remapper (remapper.rs pure core, linux.rs evdev/uinput)
 src/cli.rs                     clap types (Cli, Commands, *Action) and argument parse helpers
 src/daemon.rs                  daemon loop, hot-plug monitoring, GameSense startup
@@ -32,15 +33,15 @@ src/error.rs                   crate::error::Error (thiserror) + Result alias
 src/devices/hid_reports.rs     HidReportBuilder and typed HID commands - use this, not raw bytes
 src/devices/discovery.rs       DeviceManager: enumeration, hot-plug, fingerprinting
 src/devices/keyboards/         Keyboard impls (apex_3/tkl.rs, apex_7/mod.rs, apex_pro/tkl_2023/mod.rs = experimental, apex_m/m750.rs)
-src/devices/headsets/          generic headset + nova7.rs (Arctis Nova 7 family, experimental)
-src/devices/mice/              rivalcfg Modern family mice (modern.rs, dpi_tables.rs; experimental)
+src/devices/headsets/          generic headset + nova7.rs (Nova 4/5/7, Nova Pro, Arctis 7+ table, experimental)
+src/devices/mice/              rivalcfg mice: Modern family (modern.rs, dpi_tables.rs) and Rival 600 (rival600.rs); experimental
 src/gamesense/server.rs        Axum HTTP server (port 27301)
 src/audio/                     feature `audio` (pulse.rs) and `sonar` (sonar.rs)
 src/gui/                     the window of the keyboard: the RGB page, the key bindings, the commands of the page (feature `gui`)
 src-tauri/                   the page (HTML/CSS/JS) and icons; tauri.conf.json and capabilities/ are at the root
 src/bin/                       developer binaries, built only with `--features dev-tools` (discover_actuation
                                probes actuation firmware; the others are benchmarks and probes)
-examples/                      device_readback.rs (hardware read-back example)
+examples/                      device_readback.rs, keybind_readback.rs, apex2024_threshold_test.rs (hardware read-backs)
 scripts/                       local build/test commands and the Windows GUI launcher
 assets/                        udev rules, desktop entry, systemd user unit, uinput config
 tests/                         integration tests

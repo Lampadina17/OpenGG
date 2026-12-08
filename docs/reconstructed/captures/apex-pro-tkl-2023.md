@@ -170,10 +170,11 @@ Over about one minute, including the owner opening the keyboard's actuation sett
   the process made to any HID device for the whole trace, not a sample.
 - **Output-report polling is exactly the already-listed set**: `02 01 80`, `b1`, `b2`, `34`, `90`, cycling
   every few seconds. Opening the actuation page triggered none of these, and no new command.
-- **Conclusion: this firmware/GG version has no actuation (or lighting) read-back at all.** GG's actuation
-  UI is backed entirely by its own cached config, not a hardware query. This matches what `ssgg actuation`
-  already showed indirectly (`0x2D` has no effect on `0x1628`, confirmed by the owner 2026-10-21) and
-  explains it: there is nothing on the wire to read, not a missing `ssgg` command.
+- **Conclusion: GG never reads actuation (or lighting) back from the board at runtime.** GG's actuation
+  UI is backed entirely by its own cached config, not a hardware query. (Correction, 2026-12-08: the `0x2D`
+  "no effect" test of 2026-10-21 went through a write that doubled the report ID, so the board read the command
+  as `00`; it says nothing about `0x2D`. GG's spec has a live actuation frame `00 38 61` and a profile read
+  `00 83 01`, both tested upstream on `0x1628`, not here: GG does not use them at runtime.)
 - The engine's heap held the exact live JSON settings object GG keeps for this device (device id 242,
   profile name `Config 5`), decoded whole via `ReadProcessMemory` + JSON parsing of the heap bytes
   (no decryption of anything was needed or attempted; this is the engine's live, already-decoded state).
@@ -221,10 +222,11 @@ Over about one minute, including the owner opening the keyboard's actuation sett
    needed in either test.
 4. The init sequence at GG startup (needs a capture that begins before GG launches).
 5. What `38 66` toggles globally and what `38 67` configures.
-6. ~~Whether an actuation/profile read-back command exists.~~ No. Live HID trace, 2026-10-21 (see "Live HID
-   trace and engine memory read"): zero `GET_FEATURE` transfers over ~1 minute including the owner viewing
-   GG's actuation page; GG's UI reads only its own cached config. Explains `ssgg actuation` having no effect
-   on `0x1628` (confirmed by the owner, 2026-10-21): there is no wire command to send.
+6. ~~Whether an actuation/profile read-back command exists.~~ GG sends none at runtime (live HID trace,
+   2026-10-21, see "Live HID trace and engine memory read": zero `GET_FEATURE` transfers over ~1 minute including
+   the owner viewing GG's actuation page). GG's spec defines one, `00 83 01`, and upstream read all five slots
+   with it (fw 1.19.7, 2026-11-10, CRC matching; tested upstream, not here). The 2026-10-21 `ssgg actuation`
+   "no effect" result is void: the report ID was doubled.
 7. ~~Whether `ACTUATION_POINTS`' `(10, 21, 18)` (1.0mm) is correct.~~ No: live read, 2026-10-21, showed
    `(47, 42)` on a board the owner confirmed GG reported as 1.0mm. The table now uses `(10, 47, 42)`; the
    old `(21, 18)` was never checked against a labelled UI value in the first place.

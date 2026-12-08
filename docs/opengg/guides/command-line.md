@@ -102,15 +102,22 @@ opengg rgb perkey set-keys "W:red,A:green,S:blue,D:yellow"
 opengg rgb perkey show-mapping
 ```
 
+`opengg rgb release` `[EXPERIMENTAL]` (Apex Pro TKL 2023 `0x1628`, unsafe mode) sends `00 41`: the keyboard leaves
+direct lighting and shows its own profile's lighting again.
+
 ## Actuation
 
 ```text
 opengg actuation set <mm>
 opengg actuation set-value <1-40>
+opengg actuation set-key <KEY=mm>...
+opengg actuation clear-second | release-mode | rapid-trigger | rapid-tap | rapid-tap-pairs
 ```
 
 `set` takes millimetres (`0.1`–`4.0`); `set-value` takes tenths of a millimetre.
-Both apply to all keys.
+Both apply to all keys. `set-key` sets single keys on top of the values opengg last sent. The other subcommands
+(second layer, release mode, rapid-trigger sensitivity, rapid tap) need unsafe mode and `--yes`; see
+`opengg actuation --help`.
 
 ```bash
 opengg actuation set 1.2
@@ -118,37 +125,42 @@ opengg actuation set-value 25    # 2.5 mm
 ```
 
 > [!WARNING]
-> This command sends a live actuation frame that GG does not use. On the wired Apex Pro TKL 2023 (`0x1628`) it
-> is a confirmed **no-op**; GG changes actuation by rewriting the on-board profile. On the Apex Pro Gen 3
-> (`0x1640`) set the actuation point in the desktop window's Keybind page instead, which writes it the way GG
-> does.
+> `[EXPERIMENTAL]` On the wired Apex Pro TKL 2023 (`0x1628`) this sends GG's live actuation frame (`00 38 61`,
+> from GG's device specification), tested upstream and not here; the `0x1628` is off the whitelist, so it needs
+> unsafe mode. Whether a setting survives a power cycle is unknown. On other models it sends the experimental
+> `0x2D` command, which GG does not use. On the Apex Pro Gen 3 (`0x1640`) it is refused: set the actuation point
+> in the desktop window's Keybind page, which writes it the way GG does.
 
 ## Headsets `[EXPERIMENTAL]`
 
-Arctis Nova 7 family only.
+The headsets of the Nova table: Arctis Nova 4, Nova 5 / Nova 3 Wireless, Nova 7, Nova Pro, Arctis 7+. None is on
+the whitelist, so every command needs unsafe mode.
 
 | Command | Range | Notes |
 |---------|-------|-------|
 | `headset status` | — | Battery, connection, charging and ChatMix. |
-| `headset sidetone <0-100>` | 0–100 | Mapped onto the headset's four steps. |
+| `headset sidetone <0-100>` | 0–100 | Mapped onto the model's own steps (4 on a Nova 7, 11 on a Nova 5). |
 | `headset auto-off <minutes>` | 0–255 | `0` disables the timeout. |
-| `headset mic-volume <0-100>` | 0–100 | Mapped onto the headset's eight steps. |
+| `headset mic-volume <0-100>` | 0–100 | Mapped onto the model's own steps (8 on a Nova 7, 16 on a Nova 5, 10 on a Nova Pro, 7 on an Arctis 7+). |
 
-These paths are untested on hardware. See
+Untested here; upstream tested the Nova 7 Gen 2 `0x227E`. See
 [Headsets and mice](headsets-and-mice.md).
 
 ## Mice `[EXPERIMENTAL]`
 
-Modern family: Aerox, Prime Mini/Wireless, Rival 3 Gen 2, Rival 5.
+Modern family (Aerox, Prime Mini/Wireless, Rival 3 Gen 2, Rival 5) and the Rival 600. None is on the whitelist,
+so every command needs unsafe mode.
 
 | Command | Purpose |
 |---------|---------|
 | `mouse status` | Battery level of a wireless model. |
-| `mouse dpi <value>` | DPI; range and step depend on the model (for example 100–18000 in steps of 100). |
+| `mouse dpi <dpi>... [--active n] [--preset n] [--yes]` | DPI; range and step depend on the model (for example 100–18000 in steps of 100). Up to 5 values set DPI stages (Rival 3 Gen 2); `--preset` picks a Rival 600 preset. `--yes` is needed on a mouse that keeps a DPI change with no save (Rival 3 Gen 2). |
 | `mouse poll-rate <125\|250\|500\|1000>` | Polling rate of the mouse itself, not the OS. |
-| `mouse color <color>` | Every LED zone to one colour. |
+| `mouse color <color> [--zone n]` | Every LED zone, or one, to one colour. |
+| `mouse info [--poll-rate]` | Model, firmware and the polling rate read back (wired Modern models only). |
+| `mouse save --yes` | Rival 600 only: write the running settings to the mouse's memory (**persistent**). |
 
-These paths are untested on hardware.
+Untested here; upstream tested the wired Rival 3 Gen 2 `0x1870` and the Rival 600 `0x1724`.
 
 ## Profiles
 
@@ -179,6 +191,7 @@ opengg onboard backup  --out <dir> [--device <pid>] [--pulls <n>] [--verify]
 opengg onboard write   [<json>] [--bin <file>] --profile <n> [--device <pid>]
                        [--dry-run] [--yes]
 opengg onboard load    --profile <n> [--device <pid>]
+opengg onboard gen3-read [--slot <0-4>] [--bin <file>] [--dry-run]
 ```
 
 - `read` and `backup` are read-only.
@@ -186,6 +199,23 @@ opengg onboard load    --profile <n> [--device <pid>]
 - `write` sends frames only with `--yes`; `--dry-run` prints the plan without a device.
 - `load` makes the keyboard run the chosen slot. It changes what the keyboard is using
   now.
+- `gen3-read` `[EXPERIMENTAL]` reads one slot of the Apex Pro TKL 2023 (`0x1628`) with GG's `00 83 01` (read-only,
+  tested upstream, not here, unsafe mode).
+- `canary` `[EXPERIMENTAL]` writes a non-active slot of the Apex Pro 2024 from two identical reads and verifies it;
+  see `opengg onboard canary --help`.
+
+## Apex Pro TKL 2023 (`0x1628`) extras `[EXPERIMENTAL]`
+
+From GG's device specification, tested upstream and not here. The `0x1628` is off the whitelist, so all of these
+need unsafe mode.
+
+```text
+opengg oled show <file> | test-pattern | reset     # 128x40 PBM (P4) or raw 640 bytes
+opengg device info                                 # firmware, layout, region (read-only)
+opengg device macros                               # 9600 bytes of macro data to a file (read-only)
+opengg device meta-key <key> --yes                 # assign the SteelSeries key
+opengg device region <id> --yes                    # **persistent**: writes flash
+```
 
 ## System monitor and daemon
 

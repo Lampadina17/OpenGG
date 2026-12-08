@@ -34,7 +34,7 @@ GG, not OpenGG; what OpenGG sends and how far it is checked is in
 |------|------|
 | `src/cli.rs` | clap types and argument parsing |
 | `src/main.rs` | dispatch and the `cmd_*` handlers that stayed in the binary |
-| `src/commands/` | on-board, screen, stats, diagnostics and performance handlers |
+| `src/commands/` | on-board, actuation, device, mouse, OLED, screen, stats, diagnostics and performance handlers |
 | `src/devices/` | enumeration, HID reports, keyboard/headset/mouse drivers |
 | `src/daemon.rs` | daemon loop, hot-plug, GameSense, screen writer |
 | `src/gui/` | Tauri commands and profile document model |
