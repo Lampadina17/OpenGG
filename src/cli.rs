@@ -304,6 +304,26 @@ pub(crate) enum OnboardAction {
     /// by itself; `canary load` deploys only a slot its journal allows.
     #[command(subcommand)]
     Canary(CanaryAction),
+
+    /// Read one profile slot of the wired Apex Pro TKL 2023 (0x1628) with the chunked read from GG's device spec.
+    /// Read-only; nothing is written to the keyboard. Confirmed upstream (fw 1.19.7, 2026-11-10), not run here.
+    Gen3Read(OnboardGen3ReadArgs),
+}
+
+/// A read-only Gen3 on-board profile read.
+#[derive(clap::Args)]
+pub(crate) struct OnboardGen3ReadArgs {
+    /// Profile slot, 0-4
+    #[arg(short, long, default_value = "0")]
+    pub(crate) slot: u8,
+
+    /// Where to write the 12,500-byte profile blob
+    #[arg(long, value_name = "FILE")]
+    pub(crate) bin: Option<PathBuf>,
+
+    /// Print the request frames instead of opening a keyboard
+    #[arg(long)]
+    pub(crate) dry_run: bool,
 }
 
 /// The steps of the Apex Pro 2024 canary.
@@ -399,6 +419,7 @@ impl OnboardAction {
             Self::Backup(_) => true,
             // Every canary step reads the keyboard, even without --yes.
             Self::Canary(_) => true,
+            Self::Gen3Read(args) => !args.dry_run,
             Self::Decode(_) | Self::Encode(_) => false,
         }
     }

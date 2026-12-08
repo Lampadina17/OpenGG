@@ -119,6 +119,13 @@ pub fn profile_checksum(data: &[u8]) -> u32 {
     })
 }
 
+/// Whether the checksum stored at [`PROFILE_CHECKSUM_OFFSET`] matches the blob; `false` for a short blob.
+pub fn checksum_matches(blob: &[u8]) -> bool {
+    blob.get(PROFILE_CHECKSUM_OFFSET..PROFILE_CHECKSUM_OFFSET + 4)
+        .and_then(|stored| <[u8; 4]>::try_from(stored).ok())
+        .is_some_and(|stored| u32::from_le_bytes(stored) == profile_checksum(&blob[..PROFILE_CHECKSUM_OFFSET]))
+}
+
 /// Recompute and store the checksum.
 pub fn seal_profile(blob: &mut [u8; PROFILE_LEN]) {
     let crc = profile_checksum(&blob[..PROFILE_CHECKSUM_OFFSET]);
@@ -367,5 +374,15 @@ mod tests {
             ACTUATION_POINTS.iter().all(|&(h, l)| h >= l),
             "reset never sits below actuation"
         );
+    }
+
+    #[test]
+    fn checksum_matches_only_a_sealed_blob() {
+        let mut blob = Box::new([0u8; PROFILE_LEN]);
+        blob[7] = 0x42;
+        assert!(!checksum_matches(&blob[..]));
+        seal_profile(&mut blob);
+        assert!(checksum_matches(&blob[..]));
+        assert!(!checksum_matches(&blob[..PROFILE_CHECKSUM_OFFSET + 3]));
     }
 }

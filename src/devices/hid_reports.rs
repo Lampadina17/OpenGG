@@ -168,6 +168,11 @@ pub enum CommandCode {
     /// distance (0.1 mm) on every key was sent on hardware (upstream, `0x1628`, Windows, 2026-10-25); everything else
     /// is untested.
     AnalogKeys = 0x38,
+    /// 2022-firmware on-board profile read, see [`Gen3ProfileReadCommand`]. A tag, never a wire byte: the wire header
+    /// is `83 01`, and 0x83 already belongs to [`CommandCode::OnboardBufferRead`] (legacy header `83 00`). Upstream
+    /// tags it `0xF4`, which is [`CommandCode::OnboardLayoutQuery`] here. Confirmed upstream on `0x1628` (fw 1.19.7,
+    /// 2026-11-10).
+    Gen3ProfileRead = 0xF6,
     /// [EXPERIMENTAL] Live key-binding write of the legacy Apex family (0x63), a feature report:
     /// `00 63 <layer> <count> [hid fn k0 k1 k2 k3] x count`.
     ///
@@ -267,6 +272,7 @@ impl fmt::Display for CommandCode {
             CommandCode::MouseColor => write!(f, "MOUSE_COLOR_EXPERIMENTAL"),
             CommandCode::Apex3Lighting => write!(f, "APEX_3_LIGHTING_EXPERIMENTAL"),
             CommandCode::AnalogKeys => write!(f, "ANALOG_KEYS_EXPERIMENTAL"),
+            CommandCode::Gen3ProfileRead => write!(f, "GEN3_PROFILE_READ"),
             CommandCode::LiveMappingsWrite => write!(f, "LIVE_MAPPINGS_WRITE_EXPERIMENTAL"),
             CommandCode::LiveMappingsRead => write!(f, "LIVE_MAPPINGS_READ_EXPERIMENTAL"),
             CommandCode::LiveMappingsWrite2022 => write!(f, "LIVE_MAPPINGS_WRITE_2022_EXPERIMENTAL"),
@@ -618,6 +624,72 @@ impl HidCommand for Apex8ZoneBrightnessCommand {
 
     fn description(&self) -> String {
         format!("Set 8-zone brightness to level {}", self.level)
+    }
+}
+
+/// One chunk of the 2022-firmware on-board profile **read** (GG `flashfs-read-payload`): `00 | 83 01 | fs id | size
+/// u16 LE | offset u32 LE | zero padding` in a 645-byte feature report, answered by a feature-report read whose data
+/// starts behind a 3-byte header. File id of profile slot N is `0x80 + N`. Read only. From GG's spec
+/// (`base_apex_2022_wired` `read_onboard_profile_N`), via upstream; confirmed upstream on `0x1628` (fw 1.19.7,
+/// 2026-11-10): all five slots read back with a matching CRC, reply header `00 83 00`. Not run here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gen3ProfileReadCommand {
+    pub fs_id: u8,
+    pub size: u16,
+    pub offset: u32,
+}
+
+impl Gen3ProfileReadCommand {
+    /// Bytes GG asks for per chunk (`onboard-profile-chunk-size`).
+    pub const CHUNK_LEN: u16 = 500;
+    /// File id of profile slot 0 (`config-fs-profile-1`).
+    pub const FIRST_PROFILE_FS: u8 = 0x80;
+    /// Profile slots the spec's `read_onboard_profile_0..4` cover.
+    pub const SLOTS: u8 = 5;
+    /// Reply bytes in front of the data (GG's chunk specifier `(3 500 0)`); their meaning is unknown.
+    pub const REPLY_HEADER_LEN: usize = 3;
+    /// Pause GG sets between commands of an on-board read (`time-between-commands-onboard-override`).
+    pub const COMMAND_GAP_MS: u64 = 13;
+}
+
+impl HidCommand for Gen3ProfileReadCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::Gen3ProfileRead
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, PROFILE_CHUNK_REPORT_SIZE)?;
+        let report = &mut buffer[..PROFILE_CHUNK_REPORT_SIZE];
+        report.fill(0);
+        report[1..4].copy_from_slice(&[CommandCode::OnboardBufferRead as u8, 0x01, self.fs_id]);
+        report[4..6].copy_from_slice(&self.size.to_le_bytes());
+        report[6..10].copy_from_slice(&self.offset.to_le_bytes());
+        Ok(PROFILE_CHUNK_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        let max = PROFILE_CHUNK_REPORT_SIZE - 1 - Self::REPLY_HEADER_LEN;
+        if self.size == 0 || usize::from(self.size) > max {
+            return Err(Error::InvalidConfig(format!(
+                "profile read of {} bytes: a reply carries 1-{max}",
+                self.size
+            )));
+        }
+        if !(Self::FIRST_PROFILE_FS..Self::FIRST_PROFILE_FS + Self::SLOTS).contains(&self.fs_id) {
+            return Err(Error::InvalidConfig(format!(
+                "file id {:#04x} is not a profile slot (0x80-0x84)",
+                self.fs_id
+            )));
+        }
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        format!(
+            "Gen3 profile read: file {:#04x} offset {} size {}",
+            self.fs_id, self.offset, self.size
+        )
     }
 }
 
@@ -5301,5 +5373,37 @@ mod tests {
                 .build_report(AnalogKeyCommand::RapidTapPairs(&six[..5]), &mut buffer)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn gen3_profile_read_follows_the_spec_header() {
+        let command = Gen3ProfileReadCommand {
+            fs_id: 0x82,
+            size: 500,
+            offset: 1000,
+        };
+        let mut buffer = vec![0u8; PROFILE_CHUNK_REPORT_SIZE];
+        let size = HidReportBuilder::new(HidDeviceType::Keyboard)
+            .build_report(command, &mut buffer)
+            .unwrap();
+        assert_eq!(size, PROFILE_CHUNK_REPORT_SIZE);
+        assert_eq!(
+            &buffer[..10],
+            &[0x00, 0x83, 0x01, 0x82, 0xF4, 0x01, 0xE8, 0x03, 0x00, 0x00]
+        );
+        assert!(buffer[10..].iter().all(|&b| b == 0));
+        for bad in [
+            Gen3ProfileReadCommand { fs_id: 0x85, ..command },
+            Gen3ProfileReadCommand { fs_id: 0x7F, ..command },
+            Gen3ProfileReadCommand { size: 0, ..command },
+            Gen3ProfileReadCommand { size: 642, ..command },
+        ] {
+            assert!(
+                HidReportBuilder::new(HidDeviceType::Keyboard)
+                    .build_report(bad, &mut buffer)
+                    .is_err()
+            );
+        }
+        assert_eq!(CommandCode::from_report_byte(0xF6), None, "a tag, never a wire byte");
     }
 }

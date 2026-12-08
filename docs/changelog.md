@@ -29,6 +29,10 @@ with the GitHub workflows, so new entries are written by hand.
 
 ### Added
 
+- `opengg onboard gen3-read --slot N` reads one on-board profile slot of the wired Apex Pro TKL 2023 `0x1628` into a
+  12,500-byte file and checks its CRC (from upstream, read only, `[EXPERIMENTAL]`, untested here); `--dry-run`
+  prints the 25 requests.
+
 - `opengg actuation` on the wired Apex Pro TKL 2023 `0x1628` (from upstream, `[EXPERIMENTAL]`, untested here): the
   live `38 61` actuation frame for every key (`set`, `set-value`) or single keys (`set-key W=1.0`), with GG's
   40-step table (any 0.1 mm step from 0.1 to 4.0 mm), and `--dry-run` to print the report. Single keys, the second

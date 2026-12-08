@@ -7,7 +7,7 @@ use crate::Result;
 use crate::devices::hid_reports::{
     ActuationCommand, AnalogKeyCommand, CommandCode, DirectFrameCommand, DirectInitCommand,
     GameSenseOledDisplayCommand, HallLayer, HidCommand, HidDeviceType, HidReportBuilder, KEYBOARD_REPORT_SIZE,
-    RapidTapPair, ScreenBitmapCommand, ScreenCommitCommand,
+    PROFILE_CHUNK_REPORT_SIZE, RapidTapPair, ScreenBitmapCommand, ScreenCommitCommand,
 };
 use crate::devices::key_mapping::{KeyAddress, KeyId, KeyMapping};
 use crate::devices::keyboards::models::{DirectFrame, keyboard_model};
@@ -325,6 +325,74 @@ fn key_actuation_setting_in(
     merge_actuation(&base, layer, changes)
 }
 
+/// What a Gen3 on-board profile read collected: the firmware poll answer, the 3-byte header of every chunk reply
+/// (meaning unknown, recorded for the hardware check), and the reassembled profile blob.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gen3ProfileRead {
+    pub firmware: Option<String>,
+    pub headers: Vec<Vec<u8>>,
+    pub data: Vec<u8>,
+}
+
+impl Gen3ProfileRead {
+    /// Whether the blob's stored checksum at offset 12320 matches its contents.
+    pub fn checksum_ok(&self) -> bool {
+        profile::checksum_matches(&self.data)
+    }
+}
+
+/// The chunk requests of a slot read, in order: `PROFILE_LEN / 500` = 25 chunks.
+///
+/// # Errors
+///
+/// Returns an error for a slot outside 0-4.
+pub fn gen3_read_requests(slot: u8) -> Result<Vec<crate::devices::hid_reports::Gen3ProfileReadCommand>> {
+    use crate::devices::hid_reports::Gen3ProfileReadCommand;
+    if slot >= Gen3ProfileReadCommand::SLOTS {
+        return Err(crate::Error::InvalidConfig(format!(
+            "profile slot {slot} out of range 0-{}",
+            Gen3ProfileReadCommand::SLOTS - 1
+        )));
+    }
+    let chunk = usize::from(Gen3ProfileReadCommand::CHUNK_LEN);
+    Ok((0..profile::PROFILE_LEN.div_ceil(chunk))
+        .map(|i| Gen3ProfileReadCommand {
+            fs_id: Gen3ProfileReadCommand::FIRST_PROFILE_FS + slot,
+            size: Gen3ProfileReadCommand::CHUNK_LEN,
+            offset: (i * chunk) as u32,
+        })
+        .collect())
+}
+
+/// Split chunk replies (report-ID byte first, as hidapi returns them) into their headers and the blob.
+fn assemble_gen3_replies(replies: &[Vec<u8>]) -> Result<(Vec<Vec<u8>>, Vec<u8>)> {
+    use crate::devices::hid_reports::Gen3ProfileReadCommand;
+    let head = Gen3ProfileReadCommand::REPLY_HEADER_LEN;
+    let chunk = usize::from(Gen3ProfileReadCommand::CHUNK_LEN);
+    let mut headers = Vec::with_capacity(replies.len());
+    let mut data = Vec::with_capacity(profile::PROFILE_LEN);
+    for (i, reply) in replies.iter().enumerate() {
+        let body = reply.get(head..head + chunk).ok_or_else(|| {
+            crate::Error::DeviceCommunication(format!(
+                "profile read chunk {i}: reply of {} bytes, needs {}",
+                reply.len(),
+                head + chunk
+            ))
+        })?;
+        // GG's captured chunk replies all start `00 83 00` (report ID, command echo, status 0).
+        if reply[1] != CommandCode::OnboardBufferRead as u8 || reply[2] != 0 {
+            return Err(crate::Error::DeviceCommunication(format!(
+                "profile read chunk {i}: reply header {:02x} {:02x} {:02x}, expected 00 83 00",
+                reply[0], reply[1], reply[2]
+            )));
+        }
+        headers.push(reply[..head].to_vec());
+        data.extend_from_slice(body);
+    }
+    data.truncate(profile::PROFILE_LEN);
+    Ok((headers, data))
+}
+
 /// Whether a firmware version (`1.19.7`, `V1.19.7`, ...) is 1.19.7 or newer, OpenRGB's Gen 3 cut-off. Applies only
 /// to an [`FirmwareReply::Echoed`] answer: Gen 1 firmware numbers (`4.8.1`) are above the cut-off too.
 fn is_gen3_firmware(version: &str) -> bool {
@@ -354,6 +422,12 @@ enum FirmwareReply {
 }
 
 impl FirmwareReply {
+    fn version(&self) -> &str {
+        match self {
+            Self::Echoed(v) | Self::Bare(v) => v,
+        }
+    }
+
     /// Whether the board runs Gen 3 firmware, which takes the Gen 3 direct frame.
     fn is_gen3(&self) -> bool {
         matches!(self, Self::Echoed(v) if is_gen3_firmware(v))
@@ -791,6 +865,39 @@ impl ApexProTkl2023 {
         None
     }
 
+    /// Read one on-board profile slot (0-4) with the spec's `83 01` chunk read. Read only: nothing here writes to
+    /// the board. Confirmed upstream on `0x1628` (fw 1.19.7, 2026-11-10); `[EXPERIMENTAL]` on the 2024 TKLs.
+    pub fn read_gen3_profile(&mut self, slot: u8) -> Result<Gen3ProfileRead> {
+        use crate::devices::hid_reports::Gen3ProfileReadCommand;
+        self.require_caps(
+            "the Gen3 on-board profile read",
+            |caps| caps.can_read_profile,
+            "its on-board profile is not the 0x1628's 12,500-byte blob",
+        )?;
+        let requests = gen3_read_requests(slot)?;
+        let gap = std::time::Duration::from_millis(Gen3ProfileReadCommand::COMMAND_GAP_MS);
+        let firmware = self.poll_firmware_reply().map(|reply| reply.version().to_owned());
+        let builder = HidReportBuilder::new(HidDeviceType::Keyboard);
+        let mut replies = Vec::with_capacity(requests.len());
+        for request in requests {
+            std::thread::sleep(gap);
+            let mut buf = vec![0u8; PROFILE_CHUNK_REPORT_SIZE];
+            let size = builder.build_report(request, &mut buf)?;
+            self.inner.send_feature(&buf[..size], size)?;
+            std::thread::sleep(gap);
+            replies.push(
+                self.inner
+                    .read_profile_feature_packet(0x00, PROFILE_CHUNK_REPORT_SIZE)?,
+            );
+        }
+        let (headers, data) = assemble_gen3_replies(&replies)?;
+        Ok(Gen3ProfileRead {
+            firmware,
+            headers,
+            data,
+        })
+    }
+
     /// Set actuation point in millimeters.
     /// Precision is limited to 0.1mm increments.
     pub fn set_actuation_point_mm(&mut self, mm: f32) -> Result<()> {
@@ -1102,6 +1209,10 @@ crate::impl_keyboard_with_delegation!(ApexProTkl2023, {
     fn send_analog_setting(&mut self, setting: &AnalogSetting) -> Result<Option<Vec<u8>>> {
         self.send_analog_setting(setting)
     }
+
+    fn read_gen3_profile(&mut self, slot: u8) -> Result<Gen3ProfileRead> {
+        self.read_gen3_profile(slot)
+    }
 });
 
 // Deref allows access to Device trait methods like send_raw/receive_raw
@@ -1122,7 +1233,6 @@ impl DerefMut for ApexProTkl2023 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::devices::hid_reports::PROFILE_CHUNK_REPORT_SIZE;
 
     #[test]
     fn direct_zone_writer_reports_one_effective_zone() {
@@ -1602,5 +1712,42 @@ mod tests {
         };
         assert!(analog_report(&AnalogSetting::RapidTapPairs(vec![pair(0x04, 0x07)])).is_ok());
         assert!(analog_report(&AnalogSetting::RapidTapPairs(vec![pair(0x04, 0x29)])).is_err());
+    }
+
+    #[test]
+    fn a_slot_read_asks_for_25_chunks_of_its_file() {
+        let requests = gen3_read_requests(3).unwrap();
+        assert_eq!(requests.len(), 25);
+        assert!(requests.iter().all(|r| r.fs_id == 0x83 && r.size == 500));
+        assert_eq!(requests[24].offset, 12_000);
+        assert!(gen3_read_requests(5).is_err());
+    }
+
+    #[test]
+    fn chunk_replies_assemble_into_the_blob_and_bad_headers_are_refused() {
+        let reply = |fill: u8| {
+            let mut r = vec![0x00, 0x83, 0x00];
+            r.extend(std::iter::repeat_n(fill, 642));
+            r
+        };
+        let replies: Vec<Vec<u8>> = (0..25).map(|i| reply(i as u8)).collect();
+        let (headers, data) = assemble_gen3_replies(&replies).unwrap();
+        assert_eq!(headers.len(), 25);
+        assert_eq!(data.len(), profile::PROFILE_LEN);
+        assert_eq!(data[500], 1);
+        assert_eq!(data[12_499], 24);
+        let mut bad = replies.clone();
+        bad[3][2] = 1;
+        assert!(assemble_gen3_replies(&bad).is_err());
+        let mut short = replies;
+        short[0].truncate(100);
+        assert!(assemble_gen3_replies(&short).is_err());
+    }
+
+    #[test]
+    fn the_profile_read_is_refused_before_io_without_a_caps_row() {
+        let mut keyboard = keyboard_for(product_ids::APEX_PRO_2024);
+        let err = keyboard.read_gen3_profile(0).unwrap_err();
+        assert!(err.to_string().contains("not supported"), "{err}");
     }
 }

@@ -291,6 +291,14 @@ pub trait Keyboard: Device {
         ))
     }
 
+    /// Read-only Gen3 on-board profile read of one slot (0-4). The wired Apex Pro TKL 2023 (`0x1628`) and, untested,
+    /// the 2024 TKLs; other keyboards return an error.
+    fn read_gen3_profile(&mut self, _slot: u8) -> Result<apex_pro::tkl_2023::Gen3ProfileRead> {
+        Err(Error::DeviceCommunication(
+            "the Gen3 on-board profile read is not supported by this keyboard".to_string(),
+        ))
+    }
+
     // === On-board profiles ===
 
     /// The on-board profile protocol this keyboard speaks, as the family codec that can read and write
