@@ -46,14 +46,14 @@ pub struct ModelCaps {
     /// Needs the `0x1628` hall-threshold table. Sent upstream on `0x1628` for one distance on layer 0 (`set 0.1`,
     /// Windows, fw 1.19.7, 2026-10-25); the rest is `[EXPERIMENTAL]` and, in OpenGG, needs unsafe mode.
     pub can_set_actuation_live: bool,
-    /// The profiles stored in the keyboard can be read (`83 01`). Confirmed upstream on `0x1628` (Windows, fw 1.19.7,
-    /// 2026-11-10); `[EXPERIMENTAL]` on the 2024 TKLs.
+    /// The profiles stored in the keyboard can be read (`83 01`). `[EXPERIMENTAL]`: tested upstream on `0x1628`
+    /// (Windows, fw 1.19.7, 2026-11-10), not here; never on the 2024 TKLs.
     pub can_read_profile: bool,
-    /// The lighting can be handed back to the keyboard (`00 41`). Confirmed upstream on `0x1628` (2026-11-10); not
-    /// ported yet.
+    /// The lighting can be handed back to the keyboard (`00 41`, `opengg rgb release`). `[EXPERIMENTAL]`: tested
+    /// upstream on `0x1628` (2026-11-10), not here.
     pub can_restore_onboard_lighting: bool,
-    /// What a key does can be changed (`36`). Confirmed upstream on `0x1628` for the base layer (2026-11-11); not
-    /// ported yet.
+    /// What a key does can be changed (`36`). Tested upstream on `0x1628` for the base layer (2026-11-11); not ported
+    /// yet.
     pub can_write_key_mappings: bool,
     /// A whole profile can be written to the keyboard's memory. `0x1628` only, from a GG capture; never sent on
     /// hardware, so in OpenGG it needs unsafe mode.

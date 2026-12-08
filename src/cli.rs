@@ -174,6 +174,12 @@ pub(crate) enum Commands {
         device: Option<String>,
     },
 
+    /// Apex Pro TKL 2023 (0x1628) OLED: show an image, a test pattern, or hand it back [EXPERIMENTAL]
+    Oled {
+        #[command(subcommand)]
+        action: OledAction,
+    },
+
     /// Show the system statistics on the screen of a keyboard
     Screen {
         #[command(subcommand)]
@@ -306,7 +312,8 @@ pub(crate) enum OnboardAction {
     Canary(CanaryAction),
 
     /// Read one profile slot of the wired Apex Pro TKL 2023 (0x1628) with the chunked read from GG's device spec.
-    /// Read-only; nothing is written to the keyboard. Confirmed upstream (fw 1.19.7, 2026-11-10), not run here.
+    /// Read-only; nothing is written to the keyboard. [EXPERIMENTAL]: tested upstream (fw 1.19.7, 2026-11-10), not
+    /// here. Off the whitelist, the 0x1628 needs unsafe mode
     Gen3Read(OnboardGen3ReadArgs),
 }
 
@@ -634,6 +641,45 @@ pub(crate) enum RgbAction {
     Perkey {
         #[command(subcommand)]
         action: PerKeyAction,
+    },
+
+    /// Apex Pro TKL 2023 (0x1628): leave direct-mode lighting so the board shows its stored lighting again (`00 41`
+    /// from GG's device spec). [EXPERIMENTAL]: tested upstream (2026-11-10), not here; needs unsafe mode
+    Release,
+}
+
+/// Apex Pro TKL 2023 (0x1628) 128x40 OLED, from GG's device spec via upstream. [EXPERIMENTAL]: tested upstream
+/// (2026-11-10, fw 1.19.7), not here; needs unsafe mode. Images are row-major, 16 bytes per row, MSB = leftmost
+/// pixel.
+#[derive(Subcommand)]
+pub(crate) enum OledAction {
+    /// Show a 128x40 image: a binary PBM (P4) file or a raw 640-byte frame
+    Show {
+        file: PathBuf,
+        /// Send the image as the on-board OLED image (`38 83`, the frame GG uses; the keyboard keeps it) instead of
+        /// the direct write (`1F 81`). Needs unsafe mode and --yes
+        #[arg(long)]
+        onboard: bool,
+        /// Go ahead with --onboard
+        #[arg(long)]
+        yes: bool,
+        /// Print the report instead of sending it; no keyboard is opened
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Send a frame whose first 16 bytes are 0xFF and the rest 0: a one-pixel line across the top
+    TestPattern {
+        /// Print the report instead of sending it; no keyboard is opened
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Hand the OLED back to the keyboard firmware
+    Reset {
+        /// Print the report instead of sending it; no keyboard is opened
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 

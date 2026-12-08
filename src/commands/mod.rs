@@ -6,6 +6,7 @@ mod app;
 mod diagnostics;
 #[cfg(feature = "gui")]
 mod gui;
+mod oled;
 mod onboard;
 mod performance;
 mod screen;
@@ -17,6 +18,7 @@ pub(crate) use app::cmd_app;
 pub(crate) use diagnostics::{cmd_bug_report, cmd_hid_logs, cmd_status, cmd_validate};
 #[cfg(feature = "gui")]
 pub(crate) use gui::cmd_gui;
+pub(crate) use oled::cmd_oled;
 pub(crate) use onboard::cmd_onboard;
 pub(crate) use performance::{cmd_performance, cmd_test_device, cmd_verify_performance};
 pub(crate) use screen::cmd_screen;

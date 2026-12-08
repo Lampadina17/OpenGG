@@ -29,6 +29,11 @@ with the GitHub workflows, so new entries are written by hand.
 
 ### Added
 
+- Apex Pro TKL 2023 `0x1628` display commands from upstream, `[EXPERIMENTAL]` and untested here: `opengg oled show
+  FILE` (128x40 PBM or raw 640 bytes), `oled test-pattern`, `oled reset`, and `opengg rgb release` to give the
+  lighting back to the keyboard. All of these need unsafe mode (the `0x1628` is off the whitelist);
+  `oled show --onboard` writes the image the keyboard keeps and also needs `--yes`.
+
 - `opengg onboard gen3-read --slot N` reads one on-board profile slot of the wired Apex Pro TKL 2023 `0x1628` into a
   12,500-byte file and checks its CRC (from upstream, read only, `[EXPERIMENTAL]`, untested here); `--dry-run`
   prints the 25 requests.

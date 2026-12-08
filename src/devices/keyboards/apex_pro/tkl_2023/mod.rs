@@ -5,7 +5,7 @@ pub mod profile;
 
 use crate::Result;
 use crate::devices::hid_reports::{
-    ActuationCommand, AnalogKeyCommand, CommandCode, DirectFrameCommand, DirectInitCommand,
+    ActuationCommand, AnalogKeyCommand, Apex2022DisplayCommand, CommandCode, DirectFrameCommand, DirectInitCommand,
     GameSenseOledDisplayCommand, HallLayer, HidCommand, HidDeviceType, HidReportBuilder, KEYBOARD_REPORT_SIZE,
     PROFILE_CHUNK_REPORT_SIZE, RapidTapPair, ScreenBitmapCommand, ScreenCommitCommand,
 };
@@ -865,8 +865,38 @@ impl ApexProTkl2023 {
         None
     }
 
+    /// [EXPERIMENTAL] Send one display command (leave direct mode, OLED write, on-board OLED image or reset). Wired
+    /// `0x1628` only, tested upstream (2026-11-10), not here. The on-board image is kept by the board, so it also
+    /// needs unsafe mode.
+    pub fn send_display_command(&mut self, command: Apex2022DisplayCommand<'_>) -> Result<()> {
+        if matches!(command, Apex2022DisplayCommand::ClearDirect) {
+            self.require_caps(
+                "the direct-mode release",
+                |caps| caps.can_restore_onboard_lighting,
+                "its `clear_direct_write` report was only tested on the 0x1628",
+            )?;
+        } else {
+            self.require_caps(
+                "this OLED command",
+                |caps| caps.oled == caps::OledImage::RowMajor,
+                "it has no OLED, or the spec packs its image in a layout other than the 0x1628's",
+            )?;
+        }
+        if command.is_persistent() && !crate::devices::whitelist::unsafe_mode() {
+            return Err(crate::Error::DeviceCommunication(
+                "the on-board OLED image is kept by the keyboard and was never written from OpenGG: it needs unsafe \
+                 mode [EXPERIMENTAL]"
+                    .to_string(),
+            ));
+        }
+        let mut buf = vec![0u8; PROFILE_CHUNK_REPORT_SIZE];
+        let size = HidReportBuilder::new(HidDeviceType::Keyboard).build_report(command, &mut buf)?;
+        self.send_report(&buf[..size], command.is_feature())
+    }
+
     /// Read one on-board profile slot (0-4) with the spec's `83 01` chunk read. Read only: nothing here writes to
-    /// the board. Confirmed upstream on `0x1628` (fw 1.19.7, 2026-11-10); `[EXPERIMENTAL]` on the 2024 TKLs.
+    /// the board; a `90 00` firmware poll goes first. `[EXPERIMENTAL]`: tested upstream on `0x1628` (fw 1.19.7,
+    /// 2026-11-10), not here; never on the 2024 TKLs.
     pub fn read_gen3_profile(&mut self, slot: u8) -> Result<Gen3ProfileRead> {
         use crate::devices::hid_reports::Gen3ProfileReadCommand;
         self.require_caps(
@@ -1212,6 +1242,10 @@ crate::impl_keyboard_with_delegation!(ApexProTkl2023, {
 
     fn read_gen3_profile(&mut self, slot: u8) -> Result<Gen3ProfileRead> {
         self.read_gen3_profile(slot)
+    }
+
+    fn send_display_command(&mut self, command: Apex2022DisplayCommand<'_>) -> Result<()> {
+        self.send_display_command(command)
     }
 });
 
@@ -1749,5 +1783,26 @@ mod tests {
         let mut keyboard = keyboard_for(product_ids::APEX_PRO_2024);
         let err = keyboard.read_gen3_profile(0).unwrap_err();
         assert!(err.to_string().contains("not supported"), "{err}");
+    }
+
+    #[test]
+    fn display_commands_are_refused_before_io_off_the_0x1628() {
+        let picture = [0u8; 640];
+        for pid in [
+            product_ids::APEX_PRO_2024,
+            product_ids::APEX_PRO_TKL_2024,
+            product_ids::APEX_PRO_MINI,
+        ] {
+            let mut keyboard = keyboard_for(pid);
+            for command in [
+                Apex2022DisplayCommand::ClearDirect,
+                Apex2022DisplayCommand::Oled(&picture),
+                Apex2022DisplayCommand::OledReset,
+                Apex2022DisplayCommand::OnboardImage(&picture),
+            ] {
+                let err = keyboard.send_display_command(command).unwrap_err();
+                assert!(err.to_string().contains("not supported"), "{pid:#06x}: {err}");
+            }
+        }
     }
 }

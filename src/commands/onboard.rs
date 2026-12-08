@@ -675,8 +675,8 @@ async fn write_onboard_report(
     Ok(())
 }
 
-/// Read-only Gen3 profile read of the wired Apex Pro TKL 2023 (`0x1628`), from GG's device spec via upstream;
-/// confirmed upstream on hardware 2026-11-10 (firmware 1.19.7).
+/// [EXPERIMENTAL] Read-only Gen3 profile read of the wired Apex Pro TKL 2023 (`0x1628`), from GG's device spec via
+/// upstream; tested upstream 2026-11-10 (firmware 1.19.7), not here.
 async fn cmd_gen3_read(manager: Option<&mut DeviceManager>, args: crate::cli::OnboardGen3ReadArgs) -> Result<()> {
     use opengg::devices::hid_reports::{HidReportBuilder, PROFILE_CHUNK_REPORT_SIZE};
     use opengg::devices::keyboards::apex_pro::tkl_2023::caps::model_caps;
@@ -710,7 +710,7 @@ async fn cmd_gen3_read(manager: Option<&mut DeviceManager>, args: crate::cli::On
         })?;
     let mut keyboard = manager.open_keyboard(info)?;
     crate::warn_if_gg_engine_running();
-    println!("reading slot {} on {} [read-only]", args.slot, info.name);
+    println!("reading slot {} on {} [read-only, EXPERIMENTAL]", args.slot, info.name);
 
     let read = keyboard.read_gen3_profile(args.slot)?;
     println!("firmware: {}", read.firmware.as_deref().unwrap_or("no answer"));

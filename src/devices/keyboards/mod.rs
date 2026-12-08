@@ -6,6 +6,7 @@ pub mod apex_7;
 pub mod apex_m;
 pub mod apex_pro;
 pub mod models;
+pub mod oled;
 pub mod protocol;
 
 // Shared by every keyboard that has on-board profiles.
@@ -288,6 +289,17 @@ pub trait Keyboard: Device {
     fn send_analog_setting(&mut self, _setting: &apex_pro::tkl_2023::AnalogSetting) -> Result<Option<Vec<u8>>> {
         Err(Error::DeviceCommunication(
             "live analog-key settings are not supported by this keyboard".to_string(),
+        ))
+    }
+
+    /// [EXPERIMENTAL] One display command of the 2022-firmware boards (leave direct mode, OLED write, on-board OLED
+    /// image, OLED reset). The wired Apex Pro TKL 2023 (`0x1628`) only; other keyboards return an error.
+    fn send_display_command(
+        &mut self,
+        _command: crate::devices::hid_reports::Apex2022DisplayCommand<'_>,
+    ) -> Result<()> {
+        Err(Error::DeviceCommunication(
+            "these display commands are not supported by this keyboard".to_string(),
         ))
     }
 

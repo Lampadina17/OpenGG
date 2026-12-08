@@ -168,11 +168,18 @@ pub enum CommandCode {
     /// distance (0.1 mm) on every key was sent on hardware (upstream, `0x1628`, Windows, 2026-10-25); everything else
     /// is untested.
     AnalogKeys = 0x38,
-    /// 2022-firmware on-board profile read, see [`Gen3ProfileReadCommand`]. A tag, never a wire byte: the wire header
+    /// [EXPERIMENTAL] 2022-firmware on-board profile read, see [`Gen3ProfileReadCommand`]. A tag, never a wire byte: the wire header
     /// is `83 01`, and 0x83 already belongs to [`CommandCode::OnboardBufferRead`] (legacy header `83 00`). Upstream
-    /// tags it `0xF4`, which is [`CommandCode::OnboardLayoutQuery`] here. Confirmed upstream on `0x1628` (fw 1.19.7,
-    /// 2026-11-10).
+    /// tags it `0xF4`, which is [`CommandCode::OnboardLayoutQuery`] here. Tested upstream on `0x1628` (fw 1.19.7,
+    /// 2026-11-10), not here.
     Gen3ProfileRead = 0xF6,
+    /// [EXPERIMENTAL] Leave direct-mode lighting on the 2022-firmware boards (GG `clear_direct_write`, `00 41` in an
+    /// output report), see [`Apex2022DisplayCommand::ClearDirect`]. A tag, never a wire byte: wire `0x41` belongs to
+    /// [`CommandCode::ApexProfileVolatile`] (`41 01` on `0x1640`). Tested upstream on `0x1628` (2026-11-10).
+    Apex2023DirectClear = 0xF7,
+    /// [EXPERIMENTAL] OLED of the 2022-firmware boards (`00 1F 81 <640 bytes>` direct write, `00 1F 82` reset), see
+    /// [`Apex2022DisplayCommand`]. Tested upstream on `0x1628` (2026-11-10).
+    Apex2023Oled = 0x1F,
     /// [EXPERIMENTAL] Live key-binding write of the legacy Apex family (0x63), a feature report:
     /// `00 63 <layer> <count> [hid fn k0 k1 k2 k3] x count`.
     ///
@@ -272,7 +279,9 @@ impl fmt::Display for CommandCode {
             CommandCode::MouseColor => write!(f, "MOUSE_COLOR_EXPERIMENTAL"),
             CommandCode::Apex3Lighting => write!(f, "APEX_3_LIGHTING_EXPERIMENTAL"),
             CommandCode::AnalogKeys => write!(f, "ANALOG_KEYS_EXPERIMENTAL"),
-            CommandCode::Gen3ProfileRead => write!(f, "GEN3_PROFILE_READ"),
+            CommandCode::Gen3ProfileRead => write!(f, "GEN3_PROFILE_READ_EXPERIMENTAL"),
+            CommandCode::Apex2023DirectClear => write!(f, "APEX2023_DIRECT_CLEAR_EXPERIMENTAL"),
+            CommandCode::Apex2023Oled => write!(f, "APEX2023_OLED_EXPERIMENTAL"),
             CommandCode::LiveMappingsWrite => write!(f, "LIVE_MAPPINGS_WRITE_EXPERIMENTAL"),
             CommandCode::LiveMappingsRead => write!(f, "LIVE_MAPPINGS_READ_EXPERIMENTAL"),
             CommandCode::LiveMappingsWrite2022 => write!(f, "LIVE_MAPPINGS_WRITE_2022_EXPERIMENTAL"),
@@ -304,6 +313,7 @@ impl CommandCode {
             0x3A => Some(CommandCode::ApexGen1Direct),
             0x31 => Some(CommandCode::Apex2024Thresholds),
             0x41 => Some(CommandCode::ApexProfileVolatile),
+            0x1F => Some(CommandCode::Apex2023Oled),
             0x4B => Some(CommandCode::Apex2023Init),
             0x38 => Some(CommandCode::AnalogKeys),
             0x2D => Some(CommandCode::ActuationControl),
@@ -627,10 +637,92 @@ impl HidCommand for Apex8ZoneBrightnessCommand {
     }
 }
 
-/// One chunk of the 2022-firmware on-board profile **read** (GG `flashfs-read-payload`): `00 | 83 01 | fs id | size
+/// [EXPERIMENTAL] Display commands of the 2022-firmware boards, from GG's device spec (`base_apex_2022_wired`) via
+/// upstream; tested upstream on `0x1628` (Windows, fw 1.19.7, 2026-11-10), not run here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Apex2022DisplayCommand<'a> {
+    /// `00 41`, output report (GG `clear_direct_write`): leave direct-mode lighting, so the board shows its stored
+    /// lighting again.
+    ClearDirect,
+    /// `00 1F 81 <640 bytes>`, feature report (GG `oled_direct_write`): image row-major, 16 bytes per row, MSB left.
+    Oled(&'a [u8; 640]),
+    /// `00 38 83 00 <640 bytes>`, feature report: the on-board OLED image, **which the board keeps**. The frame GG
+    /// sends when the OLED image is changed in its UI (upstream USBPcap, `0x1628`, fw 1.19.7, 2026-11-10: `1F 82`
+    /// first, then this, then an on-board profile rewrite). OpenGG, like upstream, sends this frame alone: whether
+    /// the image survives a power cycle without the profile rewrite is unknown. Wire byte `0x38` is
+    /// [`CommandCode::AnalogKeys`].
+    OnboardImage(&'a [u8; 640]),
+    /// `00 1F 82`, output report (GG `oled_reset_direct_write`): hand the OLED back to the firmware.
+    OledReset,
+}
+
+impl Apex2022DisplayCommand<'_> {
+    /// Wire byte of [`Self::ClearDirect`]; its [`CommandCode`] is the tag `0xF7`, because `0x41` already belongs to
+    /// [`CommandCode::ApexProfileVolatile`].
+    pub const CLEAR_DIRECT_WIRE: u8 = 0x41;
+
+    /// Whether the frame is a feature report (`true`) or an output report.
+    pub fn is_feature(&self) -> bool {
+        matches!(self, Self::Oled(_) | Self::OnboardImage(_))
+    }
+
+    /// Whether the frame changes what the board keeps after unplugging.
+    pub fn is_persistent(&self) -> bool {
+        matches!(self, Self::OnboardImage(_))
+    }
+}
+
+impl HidCommand for Apex2022DisplayCommand<'_> {
+    fn command_code(&self) -> CommandCode {
+        match self {
+            Self::ClearDirect => CommandCode::Apex2023DirectClear,
+            Self::Oled(_) | Self::OledReset => CommandCode::Apex2023Oled,
+            Self::OnboardImage(_) => CommandCode::AnalogKeys,
+        }
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        let len = if self.is_feature() {
+            PROFILE_CHUNK_REPORT_SIZE
+        } else {
+            KEYBOARD_REPORT_SIZE
+        };
+        check_report_buffer(buffer, len)?;
+        let report = &mut buffer[..len];
+        report.fill(0);
+        match self {
+            Self::ClearDirect => report[1] = Self::CLEAR_DIRECT_WIRE,
+            Self::Oled(bitmap) => {
+                report[1..3].copy_from_slice(&[CommandCode::Apex2023Oled as u8, 0x81]);
+                report[3..3 + bitmap.len()].copy_from_slice(&bitmap[..]);
+            }
+            Self::OledReset => report[1..3].copy_from_slice(&[CommandCode::Apex2023Oled as u8, 0x82]),
+            Self::OnboardImage(bitmap) => {
+                report[1..3].copy_from_slice(&[CommandCode::AnalogKeys as u8, 0x83]);
+                report[4..4 + bitmap.len()].copy_from_slice(&bitmap[..]);
+            }
+        }
+        Ok(len)
+    }
+
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        match self {
+            Self::ClearDirect => "[EXPERIMENTAL] Leave direct-mode lighting".to_string(),
+            Self::Oled(_) => "[EXPERIMENTAL] OLED direct write, 640 bytes".to_string(),
+            Self::OledReset => "[EXPERIMENTAL] OLED reset to firmware".to_string(),
+            Self::OnboardImage(_) => "[EXPERIMENTAL] OLED on-board image, 640 bytes (kept by the board)".to_string(),
+        }
+    }
+}
+
+/// [EXPERIMENTAL] One chunk of the 2022-firmware on-board profile **read** (GG `flashfs-read-payload`): `00 | 83 01 | fs id | size
 /// u16 LE | offset u32 LE | zero padding` in a 645-byte feature report, answered by a feature-report read whose data
 /// starts behind a 3-byte header. File id of profile slot N is `0x80 + N`. Read only. From GG's spec
-/// (`base_apex_2022_wired` `read_onboard_profile_N`), via upstream; confirmed upstream on `0x1628` (fw 1.19.7,
+/// (`base_apex_2022_wired` `read_onboard_profile_N`), via upstream; tested upstream on `0x1628` (fw 1.19.7,
 /// 2026-11-10): all five slots read back with a matching CRC, reply header `00 83 00`. Not run here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gen3ProfileReadCommand {
@@ -5405,5 +5497,44 @@ mod tests {
             );
         }
         assert_eq!(CommandCode::from_report_byte(0xF6), None, "a tag, never a wire byte");
+    }
+
+    #[test]
+    fn display_commands_follow_the_spec_bytes() {
+        let builder = HidReportBuilder::new(HidDeviceType::Keyboard);
+        let mut picture = [0u8; 640];
+        picture[0] = 0xAA;
+        picture[639] = 0x55;
+        let mut buf = vec![0u8; PROFILE_CHUNK_REPORT_SIZE];
+
+        let size = builder
+            .build_report(Apex2022DisplayCommand::ClearDirect, &mut buf)
+            .unwrap();
+        assert_eq!(size, KEYBOARD_REPORT_SIZE);
+        assert_eq!(&buf[..3], &[0x00, 0x41, 0x00]);
+
+        let size = builder
+            .build_report(Apex2022DisplayCommand::OledReset, &mut buf)
+            .unwrap();
+        assert_eq!(size, KEYBOARD_REPORT_SIZE);
+        assert_eq!(&buf[..4], &[0x00, 0x1F, 0x82, 0x00]);
+
+        let size = builder
+            .build_report(Apex2022DisplayCommand::Oled(&picture), &mut buf)
+            .unwrap();
+        assert_eq!(size, PROFILE_CHUNK_REPORT_SIZE);
+        assert_eq!(&buf[..4], &[0x00, 0x1F, 0x81, 0xAA]);
+        assert_eq!(buf[642], 0x55);
+        assert_eq!(buf[643..], [0, 0]);
+
+        let size = builder
+            .build_report(Apex2022DisplayCommand::OnboardImage(&picture), &mut buf)
+            .unwrap();
+        assert_eq!(size, PROFILE_CHUNK_REPORT_SIZE);
+        assert_eq!(&buf[..5], &[0x00, 0x38, 0x83, 0x00, 0xAA]);
+        assert_eq!(buf[643], 0x55);
+        assert!(Apex2022DisplayCommand::OnboardImage(&picture).is_persistent());
+        assert!(!Apex2022DisplayCommand::Oled(&picture).is_persistent());
+        assert_eq!(CommandCode::from_report_byte(0xF7), None, "a tag, never a wire byte");
     }
 }

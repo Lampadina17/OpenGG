@@ -316,6 +316,15 @@ impl Keyboard for Untested {
     async fn write_live_mappings(&self, _bindings: &mappings::LiveBindings) -> Result<()> {
         Err(not_tested("Key bindings"))
     }
+    fn send_analog_setting(&mut self, _setting: &apex_pro::tkl_2023::AnalogSetting) -> Result<Option<Vec<u8>>> {
+        Err(not_tested("Live analog-key settings"))
+    }
+    fn read_gen3_profile(&mut self, _slot: u8) -> Result<apex_pro::tkl_2023::Gen3ProfileRead> {
+        Err(not_tested("The on-board profile read"))
+    }
+    fn send_display_command(&mut self, _command: super::hid_reports::Apex2022DisplayCommand<'_>) -> Result<()> {
+        Err(not_tested("The display commands"))
+    }
     fn read_live_mappings(&self, _layer: MappingLayer) -> Result<Vec<MappingEntry>> {
         Err(not_tested("Key bindings"))
     }

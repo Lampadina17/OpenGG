@@ -237,6 +237,11 @@ async fn main() -> Result<()> {
             cmd_screen(action).await?;
         }
 
+        Commands::Oled { action } => {
+            let manager = new_device_manager()?;
+            commands::cmd_oled(&manager, action).await?;
+        }
+
         Commands::TestDevice {
             device,
             benchmark,
@@ -418,6 +423,11 @@ async fn cmd_rgb(manager: &DeviceManager, action: RgbAction) -> Result<()> {
 
         RgbAction::Perkey { action } => {
             cmd_per_key_rgb(&mut keyboard, action).await?;
+        }
+
+        RgbAction::Release => {
+            keyboard.send_display_command(opengg::devices::hid_reports::Apex2022DisplayCommand::ClearDirect)?;
+            println!("Sent the leave-direct-mode report [EXPERIMENTAL: tested upstream on the 0x1628, not here]");
         }
     }
 
