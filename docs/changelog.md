@@ -32,6 +32,12 @@ with the GitHub workflows, so new entries are written by hand.
 
 ### Added
 
+- Mice from upstream, `[EXPERIMENTAL]`, tested upstream and not here: the Modern family gets DPI stages
+  (`opengg mouse dpi 400 800 --active 2 --yes`), one LED zone (`color --zone`), `mouse info` (firmware, `--poll-rate`
+  read-back) and the setting echo; the Rival 600 (`0x1724`, `0x172E`) gets DPI presets (`dpi --preset`), polling rate,
+  colour per LED and `opengg mouse save --yes`, which writes the running settings to its on-board memory. A DPI change
+  on a mouse that keeps it without a save (Rival 3 Gen 2) needs `--yes`. Mice stay off the whitelist: unsafe mode.
+
 - Headsets from upstream, `[EXPERIMENTAL]` and untested here: the Nova 5 / Nova 3 Wireless, Nova Pro (report ID 6,
   `b7` battery on the wireless base), Arctis 7+ and Nova 4 families join the Nova 7 table, with 14 new product IDs and
   per-model ranges (`Headset::capabilities`). No ChatMix on the Nova 5 `0x2232`. Like the Nova 7, they need unsafe

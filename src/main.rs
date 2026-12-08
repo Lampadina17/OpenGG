@@ -13,16 +13,16 @@ mod instance;
 use clap::Parser;
 
 use crate::cli::{
-    Cli, Commands, HeadsetAction, MouseAction, PerKeyAction, PollrateAction, ProfileAction, RemapAction, RgbAction,
-    parse_key_name, require_color,
+    Cli, Commands, HeadsetAction, PerKeyAction, PollrateAction, ProfileAction, RemapAction, RgbAction, parse_key_name,
+    require_color,
 };
 #[cfg(all(windows, feature = "gui"))]
 use crate::commands::cmd_app;
 #[cfg(feature = "gui")]
 use crate::commands::cmd_gui;
 use crate::commands::{
-    cmd_actuation, cmd_bug_report, cmd_hid_logs, cmd_onboard, cmd_performance, cmd_screen, cmd_stats, cmd_status,
-    cmd_test_device, cmd_validate, cmd_verify_performance,
+    cmd_actuation, cmd_bug_report, cmd_hid_logs, cmd_mouse, cmd_onboard, cmd_performance, cmd_screen, cmd_stats,
+    cmd_status, cmd_test_device, cmd_validate, cmd_verify_performance,
 };
 use crate::daemon::{cmd_daemon, cmd_server};
 use tracing::{Level, info};
@@ -486,44 +486,6 @@ fn cmd_headset(manager: &DeviceManager, action: HeadsetAction) -> Result<()> {
         HeadsetAction::MicVolume { level } => {
             headset.set_mic_volume(level)?;
             println!("Microphone volume request sent ({}).", level);
-        }
-    }
-
-    Ok(())
-}
-
-fn cmd_mouse(manager: &DeviceManager, action: MouseAction) -> Result<()> {
-    let mouse_info = manager
-        .first_device_of_type(DeviceType::Mouse)
-        .ok_or_else(|| Error::Other("No supported mouse found".to_string()))?;
-
-    println!("Using mouse: {}", mouse_info.name);
-    eprintln!(
-        "{}",
-        "[EXPERIMENTAL] Mouse commands come from a community rivalcfg-derived fork and are untested on hardware. Settings apply to the running mouse and are not saved to its memory."
-            .yellow()
-    );
-    warn_if_gg_engine_running();
-
-    let mut mouse = manager.open_mouse(mouse_info)?;
-    mouse.initialize()?;
-
-    match action {
-        MouseAction::Status => match mouse.battery_level()? {
-            Some(percent) => println!("Battery: {}%", percent),
-            None => println!("Battery: unknown or not a wireless model"),
-        },
-        MouseAction::Dpi { value } => {
-            mouse.set_dpi(value)?;
-            println!("DPI request sent ({}).", value);
-        }
-        MouseAction::PollRate { hz } => {
-            mouse.set_poll_rate(hz)?;
-            println!("Polling rate request sent ({} Hz).", hz);
-        }
-        MouseAction::Color { color } => {
-            mouse.set_color(require_color(&color)?)?;
-            println!("Colour request sent ({}).", color);
         }
     }
 

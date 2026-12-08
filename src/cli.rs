@@ -761,22 +761,69 @@ pub(crate) enum MouseAction {
     /// Show the battery level of a wireless model
     Status,
 
-    /// Set the DPI (range and step depend on the model, e.g. 100 to 18000 in steps of 100)
+    /// Set the DPI, or up to 5 DPI stages for the mouse's DPI button (EXPERIMENTAL; tested upstream, not here, on a wired Rival 3 Gen 2 and
+    /// on a Rival 600 `0x1724`, where one value sets DPI preset 1 without --preset; range and step depend on the model,
+    /// e.g. 100 to 18000 in steps of 100; several stages: Rival 3 Gen 2 only, tested with 2 stages, the first active,
+    /// and 4, the second active). Needs --yes on a mouse that may store a DPI change with no save command: a wired
+    /// Rival 3 Gen 2 keeps it after unplugging, in place of the stages it had, which cannot be read back first. A Rival
+    /// 600 `0x1724` needs no --yes: it did not keep 6400, 400 or 3200 after a replug without `opengg mouse save`
     Dpi {
-        /// DPI value
-        value: u16,
+        /// DPI value, or one value per stage (at most 5). One value is sent as a single stage, which replaces any
+        /// stages set before (seen on a wired Rival 3 Gen 2); on a Rival 600 it sets DPI preset 1 without --preset
+        #[arg(value_name = "DPI", required = true, num_args = 1..=5)]
+        values: Vec<u16>,
+
+        /// Stage the mouse starts on, 1-based
+        #[arg(long, value_name = "N", default_value_t = 1)]
+        active: u8,
+
+        /// Set only this DPI preset, 1-based, on a mouse whose DPI button switches between presets (Rival 600: 1 or
+        /// 2, both tested upstream on a Rival 600 `0x1724`). Without it, one value sets preset 1 there
+        #[arg(long, value_name = "N", conflicts_with = "active")]
+        preset: Option<u8>,
+
+        /// Confirm the change on a mouse that may store it with no save command (a wired Rival 3 Gen 2 keeps it after
+        /// unplugging; other models of its family untested); the stages it replaces cannot be read back first. Not
+        /// needed on a Rival 600 `0x1724`
+        #[arg(long)]
+        yes: bool,
     },
 
-    /// Set the USB polling rate of the mouse itself (not the OS-level `pollrate` command)
+    /// Set the USB polling rate of the mouse itself, not the OS-level `pollrate` command (EXPERIMENTAL; tested upstream, not here, 125
+    /// and 1000 Hz on a wired Rival 3 Gen 2 and all four rates on a Rival 600 `0x1724`)
     PollRate {
         /// Rate in Hz: 125, 250, 500 or 1000
         hz: u16,
     },
 
-    /// Set every LED zone to one colour
+    /// Set every LED zone, or one with --zone, to one colour (EXPERIMENTAL; tested upstream, not here, on a wired Rival 3 Gen 2, and on a
+    /// Rival 600 `0x1724` for all zones and each zone alone)
     Color {
         /// Colour name or hex (e.g. red, FF8800)
         color: String,
+
+        /// Only this LED zone, 1-based up to the model's zone count (Rival 3 Gen 2: 1 front, 2 middle, 3 rear;
+        /// Rival 600: 1 wheel, 2 logo, then the left and right strips: 3/4 top, 5/6 middle, 7/8 bottom)
+        #[arg(long, value_name = "N")]
+        zone: Option<u8>,
+    },
+
+    /// Show the model, USB id and firmware version (read-only queries, wired Modern-family models without a wireless
+    /// mode only; EXPERIMENTAL; tested upstream, not here, on a Rival 3 Gen 2)
+    Info {
+        /// Also read the polling rate back from the mouse (EXPERIMENTAL; tested upstream, not here, 1000 and 125 Hz on a Rival 3 Gen 2)
+        #[arg(long)]
+        poll_rate: bool,
+    },
+
+    /// Write the mouse's running settings to its on-board memory (rivalcfg's save), so they survive unplugging (Rival
+    /// 600 only). [EXPERIMENTAL] Tested upstream, not here, on a Rival 600 `0x1724` for DPI presets 1 and 2, polling rates 500 and 1000 Hz, one colour
+    /// on all LEDs and colours per zone (a saved colour replaces the lighting effect set in GG); EXPERIMENTAL on the
+    /// Dota 2 Edition. Needs --yes
+    Save {
+        /// Confirm the write to the mouse's on-board memory
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -1363,6 +1410,25 @@ pub(crate) enum AutostartAction {
     Status,
 }
 
+pub(crate) fn active_stage_index(active: u8, count: usize) -> Result<u8> {
+    if active == 0 || usize::from(active) > count {
+        return Err(Error::InvalidConfig(format!(
+            "--active {active} is out of range: {count} DPI stage(s) given, so 1 to {count}"
+        )));
+    }
+    Ok(active - 1)
+}
+
+/// The 0-based LED zone of `opengg mouse color --zone` (1-based) on a mouse with `zone_count` zones.
+pub(crate) fn zone_index(zone: u8, zone_count: u8) -> Result<u8> {
+    if zone == 0 || zone > zone_count {
+        return Err(Error::InvalidConfig(format!(
+            "--zone {zone} is out of range: this mouse has {zone_count} LED zone(s), so 1 to {zone_count}"
+        )));
+    }
+    Ok(zone - 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1498,10 +1564,13 @@ mod tests {
         assert!(matches!(
             parsed.command,
             Some(Commands::Mouse {
-                action: MouseAction::Dpi { value: 800 }
-            })
+                action: MouseAction::Dpi { ref values, active: 1, preset: None, yes: false }
+            }) if values == &[800]
         ));
-        assert!(Cli::try_parse_from(["opengg", "mouse", "save"]).is_err());
+        assert!(
+            Cli::try_parse_from(["opengg", "mouse", "save"]).is_ok(),
+            "save parses; --yes is checked later"
+        );
         assert!(Cli::try_parse_from(["opengg", "pollrate", "mouse", "1000"]).is_ok());
     }
 }

@@ -29,7 +29,6 @@ use async_trait::async_trait;
 
 use super::discovery::{KeyboardClass, keyboard_class};
 use super::headsets::nova7::nova7_model;
-use super::mice::modern::model_for as mouse_model;
 
 use super::hid_reports::{MappingEntry, MappingLayer};
 use super::key_mapping::{KeyAddress, KeyId, KeyMapping};
@@ -72,9 +71,9 @@ pub fn has_inherited_headset_support(product_id: u16) -> bool {
     nova7_model(product_id).is_some()
 }
 
-/// Whether someone has worked on this mouse: a Modern family model.
+/// Whether someone has worked on this mouse: a Modern family model or a Rival 600.
 pub fn has_inherited_mouse_support(product_id: u16) -> bool {
-    mouse_model(product_id).is_some()
+    super::mice::protocol_for(product_id).is_some()
 }
 
 /// Whether OpenGG drives this keyboard beyond the lighting: on the whitelist, or worked on and in unsafe mode.

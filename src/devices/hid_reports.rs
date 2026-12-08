@@ -147,20 +147,47 @@ pub enum CommandCode {
     /// [EXPERIMENTAL] Nova Pro Wireless battery query (`06 b7`), see [`HeadsetBatteryQueryCommand`]. GG spec
     /// `base_arctis_nova_pro_wireless`, via upstream; read upstream on a Nova Pro Wireless `0x12E0` (2026-11-21).
     HeadsetProBattery = 0xB7,
+    /// [EXPERIMENTAL] Modern-family mouse polling-rate read-back (0xAB, `00 ab` zero padded), see [`MousePollRateQueryCommand`].
+    /// From Mousework's read-only probe. Tested upstream on `0x1870` (wired Rival 3 Gen 2, contributor, Linux, 2026-11-17)
+    /// for levels 1 and 4 (1000, 125 Hz); [EXPERIMENTAL] for levels 2 and 3 and on every other PID.
+    MousePollRateQuery = 0xAB,
+    /// [EXPERIMENTAL] Modern-family mouse DPI stages, see [`MouseDpiStagesCommand`]. A tag, never a wire byte: the wire opcode is
+    /// the model's DPI opcode (0x34 on the Rival 3 Gen 2, the only model it is built for), which already belongs to
+    /// [`CommandCode::SetProfileVolatile`]. From rivalcfg. Tested upstream on `0x1870` (contributor, Linux, 2026-11-17/18)
+    /// for 2 stages with the first active and 4 with the second active (the four survived a replug); [EXPERIMENTAL] for
+    /// other counts and active stages.
+    MouseDpiStages = 0xFE,
+    /// [EXPERIMENTAL] Rival 600 DPI preset, see [`Rival600DpiCommand`]. A tag, never a wire byte: the wire opcode 0x03 belongs to
+    /// [`CommandCode::ProfileChunk`] (legacy [`OnboardBufferWriteCommand`]). From rivalcfg's `rival600` profile. Preset
+    /// 1 tested upstream on `0x1724` (Linux, 2026-11-25/27; without `--preset` the value applies to preset 1 only, by the DPI
+    /// button, 2026-12-04), preset 2 on `0x1724` (Linux, 2026-12-04, upstream owner's feel); [EXPERIMENTAL] on `0x172E`.
+    Rival600Dpi = 0xF9,
+    /// [EXPERIMENTAL] Rival 600 polling rate, see [`Rival600PollRateCommand`]. A tag, never a wire byte (wire opcode 0x04). From
+    /// rivalcfg's `rival600` profile. Tested upstream on `0x1724` for all four rates (Linux, 2026-11-25/27); [EXPERIMENTAL]
+    /// on `0x172E`.
+    Rival600PollRate = 0xF1,
+    /// [EXPERIMENTAL] Rival 600 LED colour, see [`Rival600ColorCommand`]. A tag, never a wire byte: the wire opcode 0x05 belongs
+    /// to [`CommandCode::OnboardPayloadPush`]. From rivalcfg's `rival600` profile. Tested upstream on `0x1724` for all
+    /// eight LEDs and for each LED alone (Linux, 2026-11-25 to 12-04); [EXPERIMENTAL] on `0x172E`.
+    Rival600Color = 0xF8,
+    /// [EXPERIMENTAL] Rival 600 save to on-board memory, see [`Rival600SaveCommand`]. A tag, never a wire byte: the wire opcode 0x09
+    /// belongs to [`CommandCode::Apply`]. From rivalcfg's `rival600` profile (`save_command`). Tested upstream on `0x1724`
+    /// (Linux, 2026-12-04); [EXPERIMENTAL] on `0x172E`.
+    Rival600Save = 0xFD,
     /// [EXPERIMENTAL] Modern-family mouse polling rate (0x2B, `00 2b <code>`; 0x6B on a 2.4 GHz receiver PID),
-    /// see [`MousePollRateCommand`]. From a community rivalcfg-derived fork, untested on hardware.
+    /// see [`MousePollRateCommand`]. From a community rivalcfg-derived fork; tested upstream on `0x1870`, not here.
     MousePollRate = 0x2B,
     /// [EXPERIMENTAL] Modern-family mouse battery query (0x92, `00 92`; 0xD2 on a 2.4 GHz receiver PID), see
     /// [`MouseBatteryQueryCommand`]. From a community rivalcfg-derived fork, untested on hardware.
     MouseBattery = 0x92,
     /// [EXPERIMENTAL] Modern-family mouse DPI, see [`MouseDpiCommand`]. A tag, never a wire byte: the wire opcode
     /// is 0x2D on every model but the Rival 3 Gen 2 (0x34), and 0x2D already belongs to
-    /// [`CommandCode::ActuationControl`]. From a community rivalcfg-derived fork, untested on hardware.
+    /// [`CommandCode::ActuationControl`]. From a community rivalcfg-derived fork; tested upstream on `0x1870`, not here.
     MouseDpi = 0xF2,
     /// [EXPERIMENTAL] Modern-family mouse LED colour, see [`MouseColorCommand`]. A tag, never a wire byte: the
     /// wire opcode is 0x21 (0x61 on a 2.4 GHz receiver PID), which belong to
     /// [`CommandCode::RgbControl`] and [`CommandCode::Apex2023DirectWireless`]. From a community
-    /// rivalcfg-derived fork, untested on hardware.
+    /// rivalcfg-derived fork; tested upstream on `0x1870`, not here.
     MouseColor = 0xF3,
     /// [EXPERIMENTAL] Apex 3 (`0x161A`) lighting, see [`Apex3Command`]. A tag, never a wire byte: the frames use
     /// `0x0B` (colours) and `0x0A` (brightness). From GG's decrypted device spec, via upstream; never sent on
@@ -292,6 +319,12 @@ impl fmt::Display for CommandCode {
             CommandCode::HeadsetAutoOff => write!(f, "HEADSET_AUTO_OFF_EXPERIMENTAL"),
             CommandCode::HeadsetStatus => write!(f, "HEADSET_STATUS_EXPERIMENTAL"),
             CommandCode::HeadsetProBattery => write!(f, "HEADSET_PRO_BATTERY_EXPERIMENTAL"),
+            CommandCode::MousePollRateQuery => write!(f, "MOUSE_POLL_RATE_QUERY_EXPERIMENTAL"),
+            CommandCode::MouseDpiStages => write!(f, "MOUSE_DPI_STAGES_EXPERIMENTAL"),
+            CommandCode::Rival600Dpi => write!(f, "RIVAL600_DPI_EXPERIMENTAL"),
+            CommandCode::Rival600PollRate => write!(f, "RIVAL600_POLL_RATE_EXPERIMENTAL"),
+            CommandCode::Rival600Color => write!(f, "RIVAL600_COLOR_EXPERIMENTAL"),
+            CommandCode::Rival600Save => write!(f, "RIVAL600_SAVE_EXPERIMENTAL"),
             CommandCode::MousePollRate => write!(f, "MOUSE_POLL_RATE_EXPERIMENTAL"),
             CommandCode::MouseBattery => write!(f, "MOUSE_BATTERY_EXPERIMENTAL"),
             CommandCode::MouseDpi => write!(f, "MOUSE_DPI_EXPERIMENTAL"),
@@ -338,6 +371,7 @@ impl CommandCode {
             0x31 => Some(CommandCode::Apex2024Thresholds),
             0x41 => Some(CommandCode::ApexProfileVolatile),
             0xB7 => Some(CommandCode::HeadsetProBattery),
+            0xAB => Some(CommandCode::MousePollRateQuery),
             0x1F => Some(CommandCode::Apex2023Oled),
             0x35 => Some(CommandCode::MetaToggle),
             0x75 => Some(CommandCode::RegionWrite),
@@ -3082,9 +3116,11 @@ const fn mouse_opcode(base: u8, dongle: bool) -> u8 {
     if dongle { base | MOUSE_DONGLE_FLAG } else { base }
 }
 
-/// [EXPERIMENTAL] Modern-family mouse polling rate: `00 <0x2B> <code>`, 0x6B on a 2.4 GHz receiver PID. `code`
-/// is 4 to 1 for 125 to 1000 Hz on most models and 3 to 0 on the wireless ones, so the model table picks it.
-/// Source: community rivalcfg-derived fork, never sent from `opengg` on hardware.
+/// [EXPERIMENTAL] Modern-family mouse polling rate: `00 <0x2B> <code>`, 0x6B on a 2.4 GHz receiver PID. `code` is 4 to 1 for 125
+/// to 1000 Hz on most models and 3 to 0 on the wireless ones, so the model table picks it. Source: community
+/// rivalcfg-derived fork. Tested upstream on `0x1870` (wired Rival 3 Gen 2, contributor, Linux, 2026-11-17) for 125 and
+/// 1000 Hz, measured by counting reports; set to 125 Hz right before a replug (2026-11-18), it came back at about
+/// 1000 Hz. [EXPERIMENTAL] for 250 and 500 Hz and on every other PID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MousePollRateCommand {
     pub dongle: bool,
@@ -3161,10 +3197,43 @@ impl HidCommand for MouseBatteryQueryCommand {
     }
 }
 
-/// [EXPERIMENTAL] Modern-family mouse DPI, one stage: `00 <opcode> 01 <selected> <code>`. `code` is one byte, or
-/// two little-endian bytes when `wide`, and is repeated for the Y axis when `per_axis`. The opcode is 0x2D, or
-/// 0x34 on the Rival 3 Gen 2; a 2.4 GHz receiver PID sets [`MOUSE_DONGLE_FLAG`] on it. Source: community
-/// rivalcfg-derived fork, never sent from `opengg` on hardware.
+/// [EXPERIMENTAL] Modern-family mouse polling-rate read-back: `00 <0xAB>`, zero padded to 64 bytes behind the report ID like GG's
+/// and Mousework's queries. Read-only, for the wired models without a wireless mode; `mice::modern` decodes the
+/// reply. Source: Mousework's read-only probe (`mousework/probe.py`), which sends `AB` to those models and maps the
+/// level 1, 2, 3, 4 to 1000, 500, 250, 125 Hz. Tested upstream on `0x1870` (wired Rival 3 Gen 2, contributor, Linux,
+/// 2026-11-17): `ab 01` at 1000 Hz and `ab 04` at 125 Hz, the level behind the echoed opcode. [EXPERIMENTAL] for
+/// levels 2 and 3 and on the other wired-only models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MousePollRateQueryCommand;
+
+impl HidCommand for MousePollRateQueryCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::MousePollRateQuery
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        check_report_buffer(buffer, MOUSE_REPORT_BUFFER_SIZE)?;
+        let report = &mut buffer[..MOUSE_REPORT_BUFFER_SIZE];
+        report.fill(0);
+        report[1] = CommandCode::MousePollRateQuery as u8;
+        Ok(MOUSE_REPORT_BUFFER_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        "Mouse polling-rate query".to_string()
+    }
+}
+
+/// [EXPERIMENTAL] Modern-family mouse DPI, one stage: `00 <opcode> 01 <selected> <code>`. `code` is one byte, or two
+/// little-endian bytes when `wide`, and is repeated for the Y axis when `per_axis`. The opcode is 0x2D, or 0x34 on
+/// the Rival 3 Gen 2; a 2.4 GHz receiver PID sets [`MOUSE_DONGLE_FLAG`] on it. Source: community rivalcfg-derived
+/// fork. Tested upstream on `0x1870` (wired Rival 3 Gen 2, contributor, Linux, 2026-11-17/18): 400 and 3200 DPI by feel, and
+/// the mouse keeps the stage across a replug with no save command, replacing the stages it held. [EXPERIMENTAL] on
+/// every other PID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MouseDpiCommand {
     pub opcode: u8,
@@ -3224,6 +3293,105 @@ impl HidCommand for MouseDpiCommand {
     }
 }
 
+/// [EXPERIMENTAL] Modern-family mouse DPI stages, 1 to [`Self::MAX_STAGES`] in one frame:
+/// `00 <opcode> <count> <first_preset + active> <code 1> .. <code count>`, nothing padded. Each code is encoded as in
+/// [`MouseDpiCommand`] (two little-endian bytes when `wide`, sent twice when `per_axis`, so `x1 y1 x2 y2 ..` with
+/// both axes equal), and one stage gives that command's frame byte for byte. Source: rivalcfg master's
+/// `multidpi_range_choice_xy` handler and its Rival 3 Gen 2 test vectors (2026-11-16). Tested upstream on `0x1870`
+/// (wired Rival 3 Gen 2, contributor, Linux, 2026-11-17/18) for 2 stages with `active` 0 and 4 stages with `active` 1:
+/// the DPI button cycles through them, and the four stages survived a replug with no save command. [EXPERIMENTAL]
+/// for other counts and active stages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MouseDpiStagesCommand {
+    pub opcode: u8,
+    pub dongle: bool,
+    /// Wire index of the first stage (0 on the Rival 3 Gen 2).
+    pub first_preset: u8,
+    /// Stage the mouse switches to, 0-based into `codes`.
+    pub active: u8,
+    /// One sensor code per stage, in the order the mouse's DPI button cycles through them.
+    pub codes: Vec<u16>,
+    pub wide: bool,
+    pub per_axis: bool,
+}
+
+impl MouseDpiStagesCommand {
+    /// Most stages one frame carries: rivalcfg's `max_preset_count` on every Modern-family model.
+    pub const MAX_STAGES: usize = 5;
+
+    /// The wire byte of the active stage.
+    fn selected(&self) -> Result<u8> {
+        self.first_preset.checked_add(self.active).ok_or_else(|| {
+            Error::InvalidConfig(format!(
+                "first preset {} plus active stage {} does not fit in one byte",
+                self.first_preset, self.active
+            ))
+        })
+    }
+}
+
+impl HidCommand for MouseDpiStagesCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::MouseDpiStages
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        let count = u8::try_from(self.codes.len())
+            .map_err(|_| Error::InvalidConfig(format!("{} DPI stages do not fit in one byte", self.codes.len())))?;
+        let width = if self.wide { 2 } else { 1 };
+        let axes = if self.per_axis { 2 } else { 1 };
+        let len = 4 + self.codes.len() * width * axes;
+        check_report_buffer(buffer, len)?;
+        buffer[..4].copy_from_slice(&[0x00, mouse_opcode(self.opcode, self.dongle), count, self.selected()?]);
+        let codes = self
+            .codes
+            .iter()
+            .flat_map(|code| code.to_le_bytes()[..width].repeat(axes));
+        for (slot, byte) in buffer[4..len].iter_mut().zip(codes) {
+            *slot = byte;
+        }
+        Ok(len)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if !matches!(
+            self.opcode,
+            MouseDpiCommand::OPCODE | MouseDpiCommand::OPCODE_RIVAL_3_GEN_2
+        ) {
+            return Err(Error::InvalidConfig(format!(
+                "{:#04x} is not a mouse DPI opcode",
+                self.opcode
+            )));
+        }
+        if !(1..=Self::MAX_STAGES).contains(&self.codes.len()) {
+            return Err(Error::InvalidConfig(format!(
+                "{} DPI stages given: a mouse takes 1 to {}",
+                self.codes.len(),
+                Self::MAX_STAGES
+            )));
+        }
+        if usize::from(self.active) >= self.codes.len() {
+            return Err(Error::InvalidConfig(format!(
+                "active stage index {} out of range for {} stages (0..={})",
+                self.active,
+                self.codes.len(),
+                self.codes.len() - 1
+            )));
+        }
+        if let Some(code) = self.codes.iter().find(|code| !self.wide && **code > u16::from(u8::MAX)) {
+            return Err(Error::InvalidConfig(format!(
+                "DPI code {code} does not fit in one byte"
+            )));
+        }
+        self.selected().map(|_| ())
+    }
+
+    fn description(&self) -> String {
+        format!("Mouse DPI stages {:?}, stage {} active", self.codes, self.active)
+    }
+}
+
 /// Where a Modern-family mouse takes the colour of one LED zone. Every layout is `<0x21> <selector> <RGB>`
 /// (0x61 on a 2.4 GHz receiver PID); they differ in the selector and in how far into the frame the RGB triple
 /// sits.
@@ -3240,9 +3408,12 @@ pub enum MouseColorLayout {
     Single,
 }
 
-/// [EXPERIMENTAL] Modern-family mouse LED colour for one zone, in the [`MouseColorLayout`] of the model. A
-/// 2.4 GHz receiver PID sets [`MOUSE_DONGLE_FLAG`] on the opcode. Source: community rivalcfg-derived fork,
-/// never sent from `opengg` on hardware.
+/// [EXPERIMENTAL] Modern-family mouse LED colour for one zone, in the [`MouseColorLayout`] of the model. A 2.4 GHz receiver PID sets
+/// [`MOUSE_DONGLE_FLAG`] on the opcode. Source: community rivalcfg-derived fork. Tested upstream on `0x1870` (wired Rival 3
+/// Gen 2, contributor, Linux, 2026-11-16 and 2026-11-17/18) with one colour on all three zones and with one zone
+/// (`zone` 0 is the front, 1 the middle, 2 the rear); [EXPERIMENTAL] on every other PID. `validate` bounds `zone` by
+/// the layout only (7 for `Mask8`, 15 for `Mask16`); the model's zone count (3 on the Rival 3 Gen 2) is checked by
+/// `mice::modern::MouseModel::zone_color_command`, which builds the command for one zone of a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MouseColorCommand {
     pub layout: MouseColorLayout,
@@ -3303,6 +3474,195 @@ impl HidCommand for MouseColorCommand {
 
     fn description(&self) -> String {
         format!("Mouse LED zone {} colour {:?}", self.zone, self.color)
+    }
+}
+
+/// [EXPERIMENTAL] Rival 600 DPI preset, output report `00 03 00 <preset> <code> 00 42`. `preset` is 1 or 2; `code` is `dpi / 100 - 1`
+/// (100 to 12000 DPI = 0x00 to 0x77). Source: rivalcfg 4.17.0 `rival600` profile and its test vectors. Preset 1
+/// tested upstream on `0x1724` (Linux, 2026-11-25/27: 400, 3200, 800 and 6400 DPI changed the pointer speed; after a replug
+/// without the save the mouse kept none of 6400, 400 and 3200, 2026-11-27 and 12-04); preset 2 tested upstream on `0x1724`
+/// (Linux, 2026-12-04: a lower value slowed the pointer once the DPI button switched to it; upstream owner's feel, DPI not
+/// measured); [EXPERIMENTAL] on `0x172E`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rival600DpiCommand {
+    pub preset: u8,
+    pub code: u8,
+}
+
+impl Rival600DpiCommand {
+    pub const MAX_CODE: u8 = 0x77;
+    const LEN: usize = 7;
+}
+
+impl HidCommand for Rival600DpiCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::Rival600Dpi
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, Self::LEN)?;
+        buffer[..Self::LEN].copy_from_slice(&[0x00, 0x03, 0x00, self.preset, self.code, 0x00, 0x42]);
+        Ok(Self::LEN)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if !matches!(self.preset, 1 | 2) {
+            return Err(Error::InvalidConfig(format!(
+                "Rival 600 DPI preset {} out of range (1 or 2)",
+                self.preset
+            )));
+        }
+        if self.code > Self::MAX_CODE {
+            return Err(Error::InvalidConfig(format!(
+                "Rival 600 DPI code {:#04x} out of range (0..={:#04x})",
+                self.code,
+                Self::MAX_CODE
+            )));
+        }
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        format!("Rival 600 DPI preset {} code {:#04x}", self.preset, self.code)
+    }
+}
+
+/// [EXPERIMENTAL] Rival 600 polling rate, output report `00 04 00 <code>`, code 4 to 1 for 125 to 1000 Hz. Source: rivalcfg 4.17.0
+/// `rival600` profile and its test vectors. Tested upstream on `0x1724` (Linux, 2026-11-25/27: 125, 250, 500 and 1000 Hz
+/// measured as 125, 250, 500 and 997-1000 Hz movement reports; 125 Hz not kept after a replug without the save,
+/// 2026-12-04); [EXPERIMENTAL] on `0x172E`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rival600PollRateCommand {
+    pub code: u8,
+}
+
+impl Rival600PollRateCommand {
+    const LEN: usize = 4;
+}
+
+impl HidCommand for Rival600PollRateCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::Rival600PollRate
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, Self::LEN)?;
+        buffer[..Self::LEN].copy_from_slice(&[0x00, 0x04, 0x00, self.code]);
+        Ok(Self::LEN)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if !(1..=4).contains(&self.code) {
+            return Err(Error::InvalidConfig(format!(
+                "Rival 600 polling-rate code {} out of range (1..=4)",
+                self.code
+            )));
+        }
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        format!("Rival 600 polling rate code {}", self.code)
+    }
+}
+
+/// [EXPERIMENTAL] Rival 600 save, output report `00 09 00`: the mouse writes its running settings to on-board memory, so they survive
+/// a replug. A persistent write: `opengg mouse save` sends it only with `--yes`. Source: rivalcfg 4.17.0 `rival600`
+/// profile (`save_command`, an output report `09 00`), which sends it once after applying the settings of a run unless
+/// `--no-save` is given. Tested upstream on `0x1724` (Linux, 2026-12-04: a faster DPI after `dpi 1600` (upstream owner's feel; DPI not
+/// measured) and 500 Hz (median gap 2.00 ms) survived a replug after the save, and the GG lighting effect and
+/// rapid-fire binding stayed); a steady blue sent by opengg and saved also survived a replug, in place of the GG lighting
+/// effect, and the rapid-fire binding stayed; both DPI presets and zone colours, set and saved from the Mouse tab of
+/// `opengg-gui` (which sends the same frames), also survived a replug (DPI by the upstream owner's feel, not measured; colours by
+/// eye); [EXPERIMENTAL] on `0x172E`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rival600SaveCommand;
+
+impl Rival600SaveCommand {
+    const LEN: usize = 3;
+}
+
+impl HidCommand for Rival600SaveCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::Rival600Save
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, Self::LEN)?;
+        buffer[..Self::LEN].copy_from_slice(&[0x00, 0x09, 0x00]);
+        Ok(Self::LEN)
+    }
+
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        "Rival 600 save to on-board memory".to_string()
+    }
+}
+
+/// [EXPERIMENTAL] Rival 600 steady colour for one LED, feature report `00 05 00` + 28-byte header + body. Header:
+/// the LED id at offsets 0 and 5, the effect duration in ms (little endian, 1000) at 6, the repeat flag (1 for a
+/// steady colour) at 22, the button-trigger mask (0) at 23 and the colour-stop count (1) at 27. Body: the start
+/// colour, then one stop `<RGB> <position step 0>`. LEDs 0 to 7: wheel, logo, then the left and right strips
+/// top, middle and bottom (2/3, 4/5, 6/7). Source: rivalcfg 4.17.0 `rival600` profile and `rgbgradient` handler.
+/// Tested upstream on `0x1724` (Linux, upstream owner-observed: blue on all eight LEDs 2026-11-25; each LED on its own lit only
+/// that LED, 0 and 7 on 2026-11-27, 1 to 6 on 2026-12-04); [EXPERIMENTAL] on `0x172E`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rival600ColorCommand {
+    pub led: u8,
+    pub color: Color,
+}
+
+impl Rival600ColorCommand {
+    pub const LED_COUNT: u8 = 8;
+    const HEADER_START: usize = 3;
+    const HEADER_LEN: usize = 28;
+    const DURATION_MS: u16 = 1000;
+    const LEN: usize = Self::HEADER_START + Self::HEADER_LEN + 7;
+}
+
+impl HidCommand for Rival600ColorCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::Rival600Color
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, Self::LEN)?;
+        let report = &mut buffer[..Self::LEN];
+        report.fill(0);
+        report[..Self::HEADER_START].copy_from_slice(&[0x00, 0x05, 0x00]);
+        let header = &mut report[Self::HEADER_START..Self::HEADER_START + Self::HEADER_LEN];
+        header[0] = self.led;
+        header[5] = self.led;
+        header[6..8].copy_from_slice(&Self::DURATION_MS.to_le_bytes());
+        header[22] = 0x01;
+        header[27] = 0x01;
+        let rgb = [self.color.r, self.color.g, self.color.b];
+        let body = &mut report[Self::HEADER_START + Self::HEADER_LEN..];
+        body[..3].copy_from_slice(&rgb);
+        body[3..6].copy_from_slice(&rgb);
+        Ok(Self::LEN)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.led >= Self::LED_COUNT {
+            return Err(Error::InvalidConfig(format!(
+                "Rival 600 LED {} out of range (0..{})",
+                self.led,
+                Self::LED_COUNT
+            )));
+        }
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        format!("Rival 600 LED {} colour {:?}", self.led, self.color)
     }
 }
 

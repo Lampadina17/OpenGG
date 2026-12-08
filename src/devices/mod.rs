@@ -504,6 +504,9 @@ pub mod product_ids {
     pub const RIVAL_3_GEN_2: u16 = 0x1870;
     pub const RIVAL_5: u16 = 0x183C;
     pub const RIVAL_5_DESTINY: u16 = 0x183E;
+    // Mice, rivalcfg Rival 600 profile, via upstream; behaviour in mice::rival600.
+    pub const RIVAL_600: u16 = 0x1724;
+    pub const RIVAL_600_DOTA_2: u16 = 0x172E;
 }
 
 /// Devices registered for detection only: no protocol is known, so `opengg` must not write to them.
@@ -620,7 +623,9 @@ pub fn device_type_from_product_id(product_id: u16) -> DeviceType {
         | PRIME_WIRELESS_DONGLE
         | RIVAL_3_GEN_2
         | RIVAL_5
-        | RIVAL_5_DESTINY => DeviceType::Mouse,
+        | RIVAL_5_DESTINY
+        | RIVAL_600
+        | RIVAL_600_DOTA_2 => DeviceType::Mouse,
 
         _ => DeviceType::Unknown,
     }
@@ -730,6 +735,8 @@ pub fn device_name_from_product_id(product_id: u16) -> &'static str {
         RIVAL_3_GEN_2 => "Rival 3 Gen 2",
         RIVAL_5 => "Rival 5",
         RIVAL_5_DESTINY => "Rival 5 Destiny Edition",
+        RIVAL_600 => "Rival 600",
+        RIVAL_600_DOTA_2 => "Rival 600 Dota 2 Edition",
         _ => "Unknown SteelSeries Device",
     }
 }
