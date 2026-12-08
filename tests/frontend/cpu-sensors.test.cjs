@@ -20,7 +20,9 @@ function harness({launchError = null, activation = null, openWebsite = null} = {
         "cpu-sensor-setup", "enable-cpu-sensors",
         "cpu-setup-dialog", "cpu-setup-dialog-title", "cpu-setup-dialog-message",
         "cpu-setup-dialog-note", "cpu-setup-dialog-ok", "cpu-setup-dialog-close",
+        "cpu-sensor-task-row", "cpu-sensor-task", "cpu-sensor-task-note",
     ].map((id) => [id, node()]));
+    nodes["cpu-sensor-task-row"].classList = {toggle() {}, add() {}};
     nodes["page-oled"].classList = {contains: () => visible};
     nodes["stats-screen"].value = "auto";
     nodes["stats-screen"].replaceChildren = (...options) => { nodes["stats-screen"].options = options; };
@@ -50,6 +52,7 @@ function harness({launchError = null, activation = null, openWebsite = null} = {
                 calls.push({command, args});
                 if (command === "system_monitor_snapshot") return snapshot;
                 if (command === "oled_display_snapshot") return null;
+                if (command === "cpu_sensor_task") return "off";
                 if (command === "open_pawnio_website") {
                     if (openWebsite) await openWebsite();
                     return;
@@ -178,4 +181,12 @@ test("polling and repeated clicks cannot launch duplicate setup checks", async (
     complete();
     await first;
     assert.equal(h.prompts.length, 0);
+});
+
+test("the sensor task is only read when the page opens: setting it up waits for the switch", async () => {
+    const h = harness();
+    await h.open();
+    assert.ok(h.calls.some(({command}) => command === "cpu_sensor_task"));
+    assert.ok(h.calls.every(({command}) => command !== "set_cpu_sensor_task"));
+    assert.equal(h.nodes["cpu-sensor-task"].checked, false);
 });
