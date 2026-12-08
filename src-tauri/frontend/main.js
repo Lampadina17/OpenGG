@@ -36,6 +36,7 @@ const state = {
     oledDrawing: false,
     perKeyEditor: false,
     fullSupport: false,
+    unsafeMode: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -679,6 +680,7 @@ const DEVICE_ART = {
 
 const SUPPORT_TEXT = {
     full: "Full support",
+    unsafe: "Unsafe: untested",
     lighting: "Lighting only",
     none: "Not supported",
 };
@@ -755,6 +757,12 @@ function drawSupport() {
     });
     $("untested-banner").hidden = !off || state.page === "devices";
     $("untested-model").textContent = state.keyboard || "this keyboard";
+    $("untested-title").textContent = state.unsafeMode ? "Unsafe mode on this keyboard" : "Lighting only on this keyboard";
+    $("untested-safe").hidden = state.unsafeMode;
+    $("untested-unsafe").hidden = !state.unsafeMode;
+    $("unsafe-mode").checked = state.unsafeMode;
+    $("unsafe-mode-row").classList.toggle("is-on", state.unsafeMode);
+    $("unsafe-mode-note").textContent = state.unsafeMode ? "Untested support allowed" : "Tested devices only";
     $("who").textContent = state.keyboard || "no keyboard";
 }
 
@@ -767,6 +775,7 @@ function applyPageState(page) {
     state.zones = page.zones;
     state.perKeyEditor = page.per_key_editor;
     state.fullSupport = page.full_support;
+    state.unsafeMode = !!page.unsafe_mode;
     drawSupport();
     $("preview").disabled = !state.keyboard;
     $("preview").title = state.perKeyEditor
@@ -831,6 +840,36 @@ async function init() {
         if (document.visibilityState === "visible") void refreshDevices();
     }, 3000);
 }
+
+/* Unsafe mode: asked once when it is turned on, never when it is turned off. */
+$("unsafe-mode").onchange = async () => {
+    const on = $("unsafe-mode").checked;
+    if (on) {
+        const ok = await window.Confirm.ask({
+            eyebrow: "UNSAFE MODE",
+            title: "Use untested support?",
+            message: "The SteelSeries devices other developers have worked on get the support OpenGG inherited for them. None of it is tested on hardware by this project. A device nobody has worked on stays blocked.",
+            items: [
+                "Those keyboards, headsets and mice are driven by the window, the daemon and the command line",
+                "Writes to a device's own memory are allowed too: a wrong one can leave a device unusable",
+                "Keybind and OLED stay the Apex Pro Gen 3's: they are written for that keyboard alone",
+            ],
+            note: "Saved in config.toml. A headset or mouse plugged in before is picked up by the daemon when it is plugged in again, or at the next start.",
+            confirm: "Turn on",
+        });
+        if (!ok) {
+            $("unsafe-mode").checked = false;
+            return;
+        }
+    }
+    try {
+        applyPageState(await invoke("set_unsafe_mode", {on}));
+        say(on ? "Unsafe mode is on" : "Unsafe mode is off");
+    } catch (reason) {
+        $("unsafe-mode").checked = !on;
+        say("Unsafe mode could not be changed", reason);
+    }
+};
 
 // The logo and the device chip of the sidebar both go back to the Devices page.
 $("who").onclick = () => navigate("devices");

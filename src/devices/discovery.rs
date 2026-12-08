@@ -462,7 +462,7 @@ impl DeviceManager {
     /// is refused.
     pub fn open_keyboard(&self, info: &DeviceInfo) -> Result<Box<dyn Keyboard>> {
         let keyboard = self.open_keyboard_unchecked(info)?;
-        if super::whitelist::is_tested_keyboard(info.product_id) {
+        if super::whitelist::is_allowed_keyboard(info.product_id) {
             Ok(keyboard)
         } else {
             Ok(super::whitelist::Untested::wrap(keyboard))
@@ -537,7 +537,7 @@ impl DeviceManager {
                 continue;
             }
             // A keyboard off the whitelist answers no on-board protocol.
-            if !super::whitelist::is_tested_keyboard(info.product_id) {
+            if !super::whitelist::is_allowed_keyboard(info.product_id) {
                 blocked = true;
                 continue;
             }
@@ -581,7 +581,7 @@ impl DeviceManager {
             )));
         }
         reject_detect_only(info)?;
-        if !super::whitelist::is_tested_headset(info.product_id) {
+        if !super::whitelist::is_allowed_headset(info.product_id) {
             return Err(super::whitelist::not_tested("Headset control"));
         }
 
@@ -606,7 +606,7 @@ impl DeviceManager {
             product_id: info.product_id,
         })?;
         // A mouse off the whitelist (today every one) is refused.
-        if !super::whitelist::is_tested_mouse(info.product_id) {
+        if !super::whitelist::is_allowed_mouse(info.product_id) {
             return Err(super::whitelist::not_tested("Mouse control"));
         }
 

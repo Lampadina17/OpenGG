@@ -218,6 +218,8 @@ struct PageState {
     full_support: bool,
     /// The USB product ID of the keyboard the window drives.
     keyboard_pid: Option<u16>,
+    /// Unsafe mode: the whitelist is lifted (see `devices::whitelist`).
+    unsafe_mode: bool,
     /// The lighting.
     lighting: LightingState,
     /// The board and the names.
@@ -294,6 +296,7 @@ fn page_state(state: State<'_, AppState>) -> PageState {
         per_key_editor,
         full_support,
         keyboard_pid: keyboard_product_id(&state),
+        unsafe_mode: crate::devices::whitelist::unsafe_mode(),
         lighting: lighting_state(&state),
         board: board_json(),
         devices: devices_json(&state),
@@ -498,16 +501,58 @@ fn keyboard_product_id(state: &AppState) -> Option<u16> {
         .map(|keyboard| keyboard.product_id())
 }
 
-/// How far OpenGG drives a device: `full` on the whitelist, `lighting` for another keyboard, `none` otherwise.
+/// How far OpenGG drives a device: `full` on the whitelist, `unsafe` off it but worked on, in unsafe mode,
+/// `lighting` for another keyboard, `none` otherwise.
 fn support_of(kind: crate::devices::DeviceType, product_id: u16) -> &'static str {
     use crate::devices::{DeviceType, is_detect_only, whitelist};
     match kind {
         DeviceType::Keyboard if whitelist::is_tested_keyboard(product_id) => "full",
-        DeviceType::Keyboard if !is_detect_only(product_id) => "lighting",
+        DeviceType::Keyboard if is_detect_only(product_id) => "none",
+        DeviceType::Keyboard if whitelist::is_allowed_keyboard(product_id) => "unsafe",
+        DeviceType::Keyboard => "lighting",
         DeviceType::Headset if whitelist::is_tested_headset(product_id) => "full",
         DeviceType::Mouse if whitelist::is_tested_mouse(product_id) => "full",
+        DeviceType::Headset if whitelist::is_allowed_headset(product_id) => "unsafe",
+        DeviceType::Mouse if whitelist::is_allowed_mouse(product_id) => "unsafe",
         _ => "none",
     }
+}
+
+/// Turn unsafe mode on or off, for the window, and in `config.toml` for the daemon and the CLI. The keyboard the
+/// window drives is opened again, so it gets (or loses) its inherited support at once.
+#[tauri::command]
+fn set_unsafe_mode(state: State<'_, AppState>, on: bool) -> Result<PageState, String> {
+    {
+        let mut config = state.config.lock().map_err(|_| "the settings are busy")?;
+        config.unsafe_mode = on;
+        config.save().map_err(|e| e.to_string())?;
+    }
+    crate::devices::whitelist::set_unsafe_mode(on);
+    if let Some(product_id) = keyboard_product_id(&state) {
+        reopen_keyboard(&state, product_id)?;
+    }
+    Ok(page_state(state))
+}
+
+/// Open a keyboard for the window, with the settings it held, in place of the one it drives.
+fn reopen_keyboard(state: &State<'_, AppState>, product_id: u16) -> Result<(), String> {
+    let opened = {
+        let mut manager = state.manager.lock().map_err(|_| "the device manager is busy")?;
+        manager.refresh().map_err(|e| e.to_string())?;
+        LightingPanel::open(&manager, state.daemon.clone(), Some(product_id))
+    };
+    if opened.keyboard.as_ref().map(|keyboard| keyboard.product_id()) != Some(product_id) {
+        return Err(format!("the keyboard 0x{product_id:04X} could not be opened"));
+    }
+    // Each keyboard keeps its own settings: the one opened takes back what it held.
+    let mut opened = opened;
+    if let Ok(config) = state.config.lock() {
+        restore_settings(&mut opened, &config);
+    }
+    let mut lighting = state.lighting.lock().map_err(|_| "the lighting is busy")?;
+    lighting.send(lighting::LightingOp::Stop);
+    *lighting = opened;
+    Ok(())
 }
 
 /// Drive another keyboard: the one picked on the Devices page. Opens it, as the window opened the first one at
@@ -515,22 +560,7 @@ fn support_of(kind: crate::devices::DeviceType, product_id: u16) -> &'static str
 #[tauri::command]
 fn select_keyboard(state: State<'_, AppState>, product_id: u16) -> Result<PageState, String> {
     if keyboard_product_id(&state) != Some(product_id) {
-        let opened = {
-            let mut manager = state.manager.lock().map_err(|_| "the device manager is busy")?;
-            manager.refresh().map_err(|e| e.to_string())?;
-            LightingPanel::open(&manager, state.daemon.clone(), Some(product_id))
-        };
-        if opened.keyboard.as_ref().map(|keyboard| keyboard.product_id()) != Some(product_id) {
-            return Err(format!("the keyboard 0x{product_id:04X} could not be opened"));
-        }
-        // Each keyboard keeps its own settings: the one opened takes back what it held.
-        let mut opened = opened;
-        if let Ok(config) = state.config.lock() {
-            restore_settings(&mut opened, &config);
-        }
-        let mut lighting = state.lighting.lock().map_err(|_| "the lighting is busy")?;
-        lighting.send(lighting::LightingOp::Stop);
-        *lighting = opened;
+        reopen_keyboard(&state, product_id)?;
     }
     Ok(page_state(state))
 }
@@ -838,6 +868,7 @@ pub fn run(daemon: Option<tokio::sync::mpsc::UnboundedSender<Lighting>>) -> crat
             set_external,
             select_keyboard,
             refresh_devices,
+            set_unsafe_mode,
             accent_lighting::set_follow_accent,
             preview,
             oled,

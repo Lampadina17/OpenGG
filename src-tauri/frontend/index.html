@@ -56,6 +56,15 @@
                 </nav>
 
                 <div class="topbar-end">
+                    <label class="switch unsafe-mode" id="unsafe-mode-row"
+                        title="Lift the whitelist for the devices someone has worked on: they get the support OpenGG inherited for them, untested on hardware, writes to their memory included. A device nobody has worked on stays blocked">
+                        <span class="unsafe-mode-text">
+                            <span class="unsafe-mode-title">Unsafe mode</span>
+                            <span class="unsafe-mode-note" id="unsafe-mode-note">Tested devices only</span>
+                        </span>
+                        <input type="checkbox" id="unsafe-mode" />
+                        <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+                    </label>
                     <button class="chip chip-button" type="button" id="who"
                         title="Show the connected devices">no keyboard</button>
                 </div>
@@ -80,12 +89,17 @@
 
                 <!-- Shown for a keyboard off the whitelist: everything but the Apex Pro Gen 3 (2024). -->
                 <aside class="panel untested-banner" id="untested-banner" role="note" hidden>
-                    <h2>Lighting only on this keyboard</h2>
-                    <p class="lead">
+                    <h2 id="untested-title">Lighting only on this keyboard</h2>
+                    <p class="lead" id="untested-safe">
                         OpenGG is tested end to end on the Apex Pro Gen 3 (2024, PID 0x1640) only. On
                         <strong id="untested-model">this keyboard</strong> it drives the lighting and nothing
                         more: key bindings, actuation, on-board profiles and the OLED are not tested here, so
                         Keybind and OLED are turned off.
+                    </p>
+                    <p class="lead" id="untested-unsafe" hidden>
+                        Unsafe mode is on: the command line and the daemon drive this keyboard with the support
+                        OpenGG inherited for it, never tested on hardware. Keybind and OLED stay off: those pages
+                        are written for the Apex Pro Gen 3 (2024, PID 0x1640) and would send its bytes.
                     </p>
                     <p class="lead">
                         Supporting them takes work: capture what SteelSeries GG sends, compare it byte by byte

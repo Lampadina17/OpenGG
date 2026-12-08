@@ -29,6 +29,7 @@ how far OpenGG drives it:
 | Card | Meaning | Click |
 |------|---------|-------|
 | **Full support** | On the whitelist of devices tested end to end (the Apex Pro Gen 3 (2024)) | Opens it with every page |
+| **Unsafe: untested** | A device off the whitelist that someone has worked on, with **Unsafe mode** on | A keyboard opens; Keybind and OLED stay greyed out |
 | **Lighting only** | Another keyboard | Opens it; Keybind and OLED are greyed out |
 | **Not supported** | A headset, a mouse or an unknown device | Greyed out: OpenGG leaves it alone |
 
@@ -37,6 +38,14 @@ picked on it, and the bar comes back when a card is opened. Each device
 keeps its own settings, apart from every other device's: its effect, colours, speed and brightness, External
 lighting control, Follow Windows accent, the config the Keybind page shows and the OLED image. Picking a
 keyboard brings back what it held (`[devices]` in `config.toml`).
+
+**Unsafe mode**, the switch at the foot of the sidebar above the device chip, lifts the whitelist for the devices
+someone has worked on: they get the support OpenGG inherited for them, untested on hardware, writes to their memory
+included. A device nobody has worked on stays as it was. Turning it on asks
+first; turning it off does not. It is saved as `unsafe_mode` in `config.toml`, so the daemon and the command line
+follow it, and the open keyboard is opened again at once. Keybind and OLED stay the Apex Pro Gen 3's: they are
+written for that keyboard and would send its bytes to another. The sidebar is hidden on the Devices page, so the
+switch is reached from a keyboard's page.
 
 The keyboard card that is open is highlighted. The OpenGG logo at the top of the sidebar, or the device chip
 at its bottom, brings the Devices page back. The mouse's back button (or Alt+Left) goes up one level: it closes an open popup,
@@ -194,7 +203,7 @@ The title-bar button cycles the appearance. The choice is kept by the frontend, 
 - It writes on-board configs of the Apex Pro 2024 (`0x1640`) only. Other keyboards get the lighting only.
 - It does not make, restore or deploy backups; use `opengg onboard` (see
   [On-board profiles](onboard-profiles.md)).
-- It does not manage headsets or mice.
+- It does not manage headsets or mice (in unsafe mode the daemon and the command line do).
 - It does not implement audio routing; use `opengg audio` or Sonar.
 
 The implementation notes are in [Desktop app internals](../development/desktop-app.md).

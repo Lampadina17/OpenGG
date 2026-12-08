@@ -265,6 +265,11 @@ pub struct Config {
     /// Enable debug logging
     pub debug: bool,
 
+    /// Unsafe mode: lift the whitelist, so every device gets the support the project inherited for it, untested
+    /// on hardware, persistent writes included (see `devices::whitelist`). Off unless the user turns it on.
+    #[serde(default)]
+    pub unsafe_mode: bool,
+
     /// USB polling rate settings
     pub poll_rate: PollRateConfig,
 
@@ -661,6 +666,31 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn unsafe_mode_is_off_unless_the_user_turns_it_on() {
+        assert!(!Config::default().unsafe_mode);
+        let written_before: String = toml::to_string(&Config::default())
+            .unwrap()
+            .lines()
+            .filter(|line| !line.starts_with("unsafe_mode"))
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            );
+        let old: Config = toml::from_str(&written_before).unwrap();
+        assert!(
+            !old.unsafe_mode,
+            "a config.toml written before the setting keeps the whitelist"
+        );
+        let saved = toml::to_string(&Config {
+            unsafe_mode: true,
+            ..Config::default()
+        })
+        .unwrap();
+        assert!(toml::from_str::<Config>(&saved).unwrap().unsafe_mode);
+    }
 
     #[test]
     fn each_device_keeps_its_own_settings() {

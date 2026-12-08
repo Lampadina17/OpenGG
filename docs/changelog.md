@@ -29,6 +29,9 @@ with the GitHub workflows, so new entries are written by hand.
   tested on the Apex Pro Gen 3 on 2026-12-08.
 - OLED page: OpenGG starts in the mode last picked (Off, Monitor and its statistic, Image and its drawing),
   kept in `config.toml`.
+- Unsafe mode: a switch at the foot of the sidebar (`unsafe_mode` in `config.toml`) lifts the device whitelist for
+  the window, the daemon and the command line, so the devices off it that someone has worked on get their inherited,
+  untested support, persistent writes included; a device nobody has worked on stays blocked. Keybind and the OLED modes stay the Apex Pro Gen 3's.
 - Devices page: only connected devices, looked for again every three seconds and with Refresh; unplugging the open
   keyboard brings the window back to the Devices page.
 - Daemon: a keyboard or headset plugged in again is opened anew (lighting and OLED work again without a restart).

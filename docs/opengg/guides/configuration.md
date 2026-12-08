@@ -38,6 +38,9 @@ default_profile = "desk"
 # Debug-level logging in addition to --debug.
 debug = false
 
+# Unsafe mode: lift the whitelist (see below). Off unless you turn it on.
+unsafe_mode = false
+
 [gamesense]
 enabled = true
 bind_address = "127.0.0.1"
@@ -90,7 +93,7 @@ CAPS = "ESC"
 
 | Section | Keys | Defaults |
 |---------|------|----------|
-| top level | `default_profile`, `debug` | none / `false` |
+| top level | `default_profile`, `debug`, `unsafe_mode` | none / `false` / `false` |
 | `gamesense` | `enabled`, `bind_address`, `port` | `true`, `127.0.0.1`, `27301` |
 | `poll_rate` | `mouse_hz`, `keyboard_hz` | unset |
 | `device` | `control_path`, `control_usage_page` | unset (auto-detect) |
@@ -114,6 +117,19 @@ media = 1.0
 aux = 1.0
 mic = 1.0
 ```
+
+### `unsafe_mode` — lift the whitelist
+
+OpenGG drives a device beyond its lighting only when it is on the whitelist of devices tested end to end (today the
+Apex Pro Gen 3 (2024, `0x1640`)). With `unsafe_mode = true` the devices someone has worked on (a keyboard with a
+class of its own, a Nova 7 family headset, a Modern family mouse) get the support the project inherited for them from
+other developers, none of it tested on hardware by this project, **writes to the
+device's own memory included**: a wrong one can leave a device unusable. A device nobody has worked on stays as
+it was: a generic keyboard gets its lighting only, a generic headset or an unknown mouse is refused. The window, the daemon and the command line
+read the same key; the desktop app sets it with the **Unsafe mode** switch at the foot of its sidebar. OpenGG's own
+Apex Pro Gen 3 pages (Keybind, the OLED modes) stay that keyboard's, unsafe mode or not.
+
+A daemon running on its own reads a change when a device is plugged in or out, or at its next start.
 
 ### `[device]` — control endpoint override
 

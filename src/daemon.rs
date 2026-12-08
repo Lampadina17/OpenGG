@@ -187,7 +187,7 @@ impl DaemonState {
                     }
                 }
             }
-            DeviceType::Headset if !opengg::devices::whitelist::is_tested_headset(info.product_id) => {
+            DeviceType::Headset if !opengg::devices::whitelist::is_allowed_headset(info.product_id) => {
                 debug!("Hot-plug: Ignoring headset (not tested end to end): {}", info.name);
             }
             DeviceType::Headset => {
@@ -445,6 +445,13 @@ async fn setup_hotplug_monitoring(
     manager.start_hotplug_monitoring().await
 }
 
+/// Whether the screen writer paints this keyboard. Its pictures (`0x61`) and the hand-back (`0x69`) are confirmed on
+/// the Apex Pro Gen 3 alone; on the wireless Apex Pro TKL models `0x61` is the lighting frame. Unsafe mode lets
+/// other keyboards through with their inherited support, not with this.
+fn paints_screen(info: &DeviceInfo, keyboard: &dyn Keyboard) -> bool {
+    info.product_id == opengg::devices::product_ids::APEX_PRO_2024 && keyboard.has_screen()
+}
+
 /// Keep the open devices in step with the plugged ones. A device that went is closed; one that came is opened anew,
 /// as at start (its saved lighting restored). A device that came back is opened anew too: the handle from before
 /// it went belongs to a connection that is gone, and nothing sent through it arrives.
@@ -467,6 +474,10 @@ async fn reconcile_on_hotplug(
         }
         if started.elapsed() < Duration::from_secs(5) {
             continue;
+        }
+        // A daemon of its own learns a change of unsafe mode made in the window when a device comes or goes.
+        if let Ok(config) = Config::load() {
+            opengg::devices::whitelist::set_unsafe_mode(config.unsafe_mode);
         }
         let manager = match tokio::task::spawn_blocking(DeviceManager::new).await {
             Ok(Ok(manager)) => manager,
@@ -772,7 +783,7 @@ fn start_screen_writer(
                 // busy or fails is tried again on the next tick.
                 released = true;
                 for (info, keyboard) in keyboards.iter_mut() {
-                    if !keyboard.has_screen() {
+                    if !paints_screen(info, keyboard.as_ref()) {
                         continue;
                     }
                     match keyboard.release_screen().await {
@@ -791,7 +802,7 @@ fn start_screen_writer(
             };
 
             for (info, keyboard) in keyboards.iter_mut() {
-                if !keyboard.has_screen() {
+                if !paints_screen(info, keyboard.as_ref()) {
                     continue;
                 }
                 // The picture of the screener goes out with the command `0x61`

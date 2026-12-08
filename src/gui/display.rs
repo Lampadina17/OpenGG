@@ -61,7 +61,8 @@ pub(super) fn reset_on_exit(state: &AppState) -> Result<(), String> {
     let manager = state.manager.lock().map_err(|_| "Device manager is unavailable")?;
     for info in manager.keyboards() {
         let mut keyboard = manager.open_keyboard(info).map_err(|error| error.to_string())?;
-        if keyboard.has_screen() {
+        // OpenGG's own screen modes are the Apex Pro Gen 3's alone, unsafe mode or not.
+        if info.product_id == crate::devices::product_ids::APEX_PRO_2024 && keyboard.has_screen() {
             // The exit event runs on the main thread, which may already drive a runtime: the write gets a
             // thread and a runtime of its own (see `blocking_now`).
             let picture = &picture;

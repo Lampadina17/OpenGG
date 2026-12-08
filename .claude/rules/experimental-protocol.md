@@ -60,4 +60,8 @@ Protocol work has three states. Never mix them up or upgrade a status without ha
 feature flag was removed on 2026-10-15; experimental paths are labelled in code and docs instead of feature-gated.
 Writes that could change persistent device state are sent only on an explicit request (`opengg onboard write --yes`),
 and only on a family whose write sequence is confirmed on hardware — a family without a hardware-confirmed write
-sequence stays unwired.
+sequence stays unwired, unless the user has turned on **unsafe mode** (`unsafe_mode` in `config.toml`, the
+switch in the window's sidebar). The owner decided on 2026-12-08 that unsafe mode lifts the whitelist and this rule
+together, so inherited untested support, persistent writes included, runs on the user's explicit choice. Code
+behind it still carries its `[EXPERIMENTAL]` label, and still asks for confirmation where it did (`--yes`).
+OpenGG's own Apex Pro Gen 3 editors (Keybind, OLED modes) stay on `0x1640` in unsafe mode.

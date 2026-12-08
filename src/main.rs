@@ -69,6 +69,14 @@ async fn main() -> Result<()> {
         .finish();
     tracing::subscriber::set_global_default(subscriber)?;
 
+    // Unsafe mode is one setting for the window, the daemon and the CLI.
+    if let Ok(config) = Config::load()
+        && config.unsafe_mode
+    {
+        opengg::devices::whitelist::set_unsafe_mode(true);
+        tracing::warn!("Unsafe mode is on: devices off the whitelist get their untested support");
+    }
+
     // Initialize HID diagnostics if requested
     if cli.debug_hid {
         init_global_diagnostics(true)?;

@@ -7,6 +7,15 @@
 //! at best against GG's device specifications (see `docs/opengg/reference/supported-devices.md`), for whoever tests a
 //! model end to end and adds it here.
 //!
+//! **Unsafe mode** lifts the whitelist for the devices someone has worked on: a keyboard with a class of its own
+//! ([`keyboard_class`] is not `Generic`), a headset of the Nova 7 family, a mouse of the Modern family. Those get the
+//! whole support the project inherited for them, untested on hardware, persistent writes included. A device nobody
+//! has worked on (a generic keyboard, a generic headset, an unknown mouse) stays where it was: lighting only, or
+//! refused. It is off by default, turned on by the user (`unsafe_mode = true` in
+//! `config.toml`, or the switch in the window), and read by the window, the daemon and the CLI alike. It does not
+//! hand OpenGG's own Apex Pro Gen 3 editors (Keybind, the OLED modes) to other keyboards: those are written for the
+//! `0x1640` alone, not inherited support.
+//!
 //! The rule is enforced where a device is opened: [`DeviceManager::open_keyboard`] wraps every keyboard off the
 //! whitelist in [`Untested`], and [`DeviceManager::open_headset`] and [`DeviceManager::open_mouse`] refuse.
 //!
@@ -14,7 +23,13 @@
 //! [`DeviceManager::open_headset`]: super::DeviceManager::open_headset
 //! [`DeviceManager::open_mouse`]: super::DeviceManager::open_mouse
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use async_trait::async_trait;
+
+use super::discovery::{KeyboardClass, keyboard_class};
+use super::headsets::nova7::nova7_model;
+use super::mice::modern::model_for as mouse_model;
 
 use super::hid_reports::{MappingEntry, MappingLayer};
 use super::key_mapping::{KeyAddress, KeyId, KeyMapping};
@@ -34,6 +49,49 @@ pub const TESTED_HEADSETS: &[u16] = &[];
 /// The mice tested end to end: none yet.
 pub const TESTED_MICE: &[u16] = &[];
 
+/// Unsafe mode, as the process last read it from `config.toml` or the window set it.
+static UNSAFE_MODE: AtomicBool = AtomicBool::new(false);
+
+/// Turn unsafe mode on or off for this process. Devices opened before keep what they were opened with.
+pub fn set_unsafe_mode(on: bool) {
+    UNSAFE_MODE.store(on, Ordering::Relaxed);
+}
+
+/// Whether unsafe mode is on: the whitelist is lifted.
+pub fn unsafe_mode() -> bool {
+    UNSAFE_MODE.load(Ordering::Relaxed)
+}
+
+/// Whether someone has worked on this keyboard: discovery builds it as a class of its own, not the generic one.
+pub fn has_inherited_keyboard_support(product_id: u16) -> bool {
+    keyboard_class(product_id) != KeyboardClass::Generic
+}
+
+/// Whether someone has worked on this headset: a Nova 7 family model.
+pub fn has_inherited_headset_support(product_id: u16) -> bool {
+    nova7_model(product_id).is_some()
+}
+
+/// Whether someone has worked on this mouse: a Modern family model.
+pub fn has_inherited_mouse_support(product_id: u16) -> bool {
+    mouse_model(product_id).is_some()
+}
+
+/// Whether OpenGG drives this keyboard beyond the lighting: on the whitelist, or worked on and in unsafe mode.
+pub fn is_allowed_keyboard(product_id: u16) -> bool {
+    is_tested_keyboard(product_id) || (unsafe_mode() && has_inherited_keyboard_support(product_id))
+}
+
+/// Whether OpenGG drives this headset: on the whitelist, or worked on and in unsafe mode.
+pub fn is_allowed_headset(product_id: u16) -> bool {
+    is_tested_headset(product_id) || (unsafe_mode() && has_inherited_headset_support(product_id))
+}
+
+/// Whether OpenGG drives this mouse: on the whitelist, or worked on and in unsafe mode.
+pub fn is_allowed_mouse(product_id: u16) -> bool {
+    is_tested_mouse(product_id) || (unsafe_mode() && has_inherited_mouse_support(product_id))
+}
+
 /// Whether this keyboard is on the whitelist.
 pub fn is_tested_keyboard(product_id: u16) -> bool {
     TESTED_KEYBOARDS.contains(&product_id)
@@ -52,7 +110,8 @@ pub fn is_tested_mouse(product_id: u16) -> bool {
 /// The error a feature answers on a device off the whitelist.
 pub fn not_tested(what: &str) -> Error {
     Error::Other(format!(
-        "{what} is not available on this device: it is not tested end to end, so OpenGG drives only its lighting.          The Apex Pro Gen 3 (2024, 0x1640) is the tested keyboard"
+        "{what} is not available on this device: it is not tested end to end, so OpenGG drives only its lighting \
+         (unsafe mode lifts this).          The Apex Pro Gen 3 (2024, 0x1640) is the tested keyboard"
     ))
 }
 
@@ -286,6 +345,35 @@ mod tests {
         assert!(is_tested_keyboard(product_ids::APEX_PRO_2024));
         assert!(!is_tested_keyboard(product_ids::APEX_PRO_TKL_2023));
         assert!(!is_tested_keyboard(0x1612));
+    }
+
+    #[test]
+    fn unsafe_mode_lifts_the_whitelist_only_for_devices_someone_worked_on() {
+        // 0xFFFF: a product ID nobody has worked on, as keyboard, headset and mouse.
+        let nobody = 0xFFFF;
+        let other = product_ids::APEX_PRO_TKL_2023;
+        assert!(!is_allowed_keyboard(other));
+        set_unsafe_mode(true);
+        let lifted = (
+            is_allowed_keyboard(other),
+            is_allowed_headset(product_ids::ARCTIS_NOVA_7_TX),
+            is_allowed_mouse(product_ids::AEROX_3),
+        );
+        let still_blocked = (
+            is_allowed_keyboard(nobody),
+            is_allowed_headset(nobody),
+            is_allowed_mouse(nobody),
+        );
+        let still_untested = is_tested_keyboard(other);
+        set_unsafe_mode(false);
+        assert_eq!(lifted, (true, true, true));
+        assert_eq!(
+            still_blocked,
+            (false, false, false),
+            "a device nobody worked on stays blocked"
+        );
+        assert!(!still_untested, "the tested list decides OpenGG's own 0x1640 editors");
+        assert!(!is_allowed_keyboard(other));
     }
 
     #[test]
