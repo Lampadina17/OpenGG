@@ -6,8 +6,8 @@
 //! a 64-byte report that is read and dropped. The save command `11 00` (write to on-board memory) is never
 //! sent and not implemented.
 
+pub mod dpi_tables;
 use super::Mouse;
-use super::dpi_tables::{TRUEMOVE_AIR, TRUEMOVE_CORE};
 use crate::devices::hid_reports::{
     HidCommand, HidDeviceType, MOUSE_REPORT_BUFFER_SIZE, MouseBatteryQueryCommand, MouseColorCommand, MouseColorLayout,
     MouseDpiCommand, MousePollRateCommand,
@@ -15,6 +15,7 @@ use crate::devices::hid_reports::{
 use crate::devices::{Device, DeviceInfo, DeviceType, product_ids::*};
 use crate::rgb::Color;
 use crate::{Error, Result};
+use dpi_tables::{TRUEMOVE_AIR, TRUEMOVE_CORE};
 use hidapi::HidDevice;
 use parking_lot::Mutex;
 use std::time::{Duration, Instant};

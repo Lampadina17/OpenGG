@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
-use steelseries_gg::audio::sonar::{ChannelVolumes, ClassicVolume, SonarChannel, SonarClient};
+use opengg::audio::sonar::{ChannelVolumes, ClassicVolume, SonarChannel, SonarClient};
 
 #[derive(Parser)]
 #[command(name = "sonar_control")]

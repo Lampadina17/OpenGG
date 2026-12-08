@@ -1,5 +1,5 @@
+use opengg::validation::MemorySample;
 use std::time::Instant;
-use steelseries_gg::validation::MemorySample;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rt = tokio::runtime::Runtime::new()?;

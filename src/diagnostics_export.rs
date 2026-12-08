@@ -222,7 +222,7 @@ async fn collect_device_states() -> Result<Vec<DeviceSnapshot>> {
 /// Read HID diagnostic logs if available (async).
 async fn collect_hid_logs() -> Result<Option<Vec<String>>> {
     // Look for HID diagnostic log files in the secure logs directory
-    // Pattern: ssgg_hid_diagnostics_*.log
+    // Pattern: opengg_hid_diagnostics_*.log
 
     let log_dir = if let Some(config_dir) = crate::config::Config::config_dir() {
         config_dir.join("logs")
@@ -240,7 +240,7 @@ async fn collect_hid_logs() -> Result<Option<Vec<String>>> {
                 let path = entry.path();
                 if let Some(filename) = path.file_name()
                     && let Some(name) = filename.to_str()
-                    && name.starts_with("ssgg_hid_diagnostics_")
+                    && name.starts_with("opengg_hid_diagnostics_")
                     && name.ends_with(".log")
                 {
                     log_files.push(path);
@@ -367,7 +367,7 @@ mod tests {
 
     // Since GLOBAL_ERROR_LOG is static, tests running in parallel can conflict.
     // We use a local static Mutex to serialize access to the global error log in tests.
-    static TEST_MUTEX: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+    static TEST_MUTEX: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
     fn clear_global_logs() {
         if let Some(log_mutex) = GLOBAL_ERROR_LOG.get() {

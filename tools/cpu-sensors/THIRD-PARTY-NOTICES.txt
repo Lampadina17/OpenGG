@@ -1,0 +1,35 @@
+OpenGG CPU sensor helper
+
+Implementation
+--------------
+The helper is written in Rust and hosts the Windows .NET Framework v4 CLR.
+It invokes the unmodified managed library through COM reflection. No C#
+compiler, .NET SDK, PowerShell runtime or SteelSeries GG process is required
+to run the helper. PowerShell is used only to assemble the build-time bundle.
+
+Redistributed library
+---------------------
+LibreHardwareMonitorLib 0.9.6 and its runtime dependencies are redistributed
+from the official LibreHardwareMonitor 0.9.6 .NET Framework 4.7.2 archive.
+The library is unmodified; the release archive is SHA-256 pinned by build.ps1.
+License: MPL-2.0 (included as LibreHardwareMonitor-LICENSE.txt).
+Source: https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/3d331e3370efb858411f19511373eff65a218701
+Release: https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/tag/v0.9.6
+Upstream notices, including the LGPL-2.1 terms for embedded PawnIO modules,
+are included unchanged as LibreHardwareMonitor-THIRD-PARTY-NOTICES.txt.
+Module sources: https://github.com/namazso/PawnIO.Modules/releases/tag/0.1.6
+
+Security
+--------
+This version uses PawnIO, not the legacy WinRing0 backend. CPU monitoring
+requires a separately installed official signed PawnIO driver, version 2.0
+or newer: https://pawnio.eu/. No driver installer or standalone driver is
+bundled or launched by OpenGG.
+Windows/antivirus may block the driver. OpenGG never disables security protections
+or adds exclusions. Loading the driver requires administrator permission.
+
+No SteelSeries GG executable, service, configuration or driver is used.
+
+Building the helper and running --self-test do not call Computer.Open,
+access CPU sensors or load a driver. Normal sampling requires the elevated
+helper; OpenGG requests UAC only through its explicit CPU sensor action.

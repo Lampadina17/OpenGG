@@ -1,12 +1,14 @@
 //! Apex Pro TKL 2023 specific implementations.
 
-use super::{GenericKeyboard, Keyboard};
+pub mod profile;
+
 use crate::Result;
 use crate::devices::hid_reports::{
-    ActuationCommand, CommandCode, DirectFrameCommand, DirectInitCommand, HidCommand, HidDeviceType, HidReportBuilder,
-    KEYBOARD_REPORT_SIZE,
+    ActuationCommand, CommandCode, DirectFrameCommand, DirectInitCommand, GameSenseOledDisplayCommand, HidCommand,
+    HidDeviceType, HidReportBuilder, KEYBOARD_REPORT_SIZE, ScreenBitmapCommand, ScreenCommitCommand,
 };
 use crate::devices::key_mapping::{KeyAddress, KeyId, KeyMapping};
+use crate::devices::keyboards::{GenericKeyboard, Keyboard};
 use crate::devices::product_ids;
 use crate::devices::zone_mapping::{ZoneEffect, ZoneMapping};
 use crate::devices::{Device, DeviceInfo, DeviceType};
@@ -38,7 +40,7 @@ const TKL_KEYS: &[u8] = &[
 
 /// [EXPERIMENTAL] Key table SteelSeries GG sends to the wired Apex Pro TKL 2023 (PID 0x1628).
 /// Read from a USBPcap capture of GG (2026-10-14, firmware 1.19.7); order is GG's, count byte was
-/// always 0x54. See docs/development/apex-pro-tkl-2023-gg-capture.md.
+/// always 0x54. See docs/reconstructed/captures/apex-pro-tkl-2023.md.
 const WIRED_2023_KEYS: &[u8] = &[
     0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16,
     0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x29, 0x2A,
@@ -79,7 +81,8 @@ pub const WIRED_2023_PROFILE_SLOTS: [u8; 68] = [
 pub const PROFILE_ACTUATION_OFFSET: usize = 1084;
 /// [EXPERIMENTAL] Reset point (GG `hall_thresholds.l`).
 pub const PROFILE_RESET_OFFSET: usize = 1154;
-/// [EXPERIMENTAL] Release mode (GG `release_mode`): 0 off, 2 Rapid Trigger, 3 Key Guard.
+/// [EXPERIMENTAL] Release mode (GG `release_mode`): 0 off, 2 Rapid Trigger, 3 Key Guard (2026-10-14 captures);
+/// GG's `apex_pro_tkl_2022.lisp` also allows 4, meaning unknown. The Gen 3 schema F has only 0 and 2.
 pub const PROFILE_RELEASE_MODE_OFFSET: usize = 1446;
 /// [EXPERIMENTAL] Rapid Trigger sensitivity (GG `rapid_trigger_sensitivity`).
 pub const PROFILE_RT_SENSITIVITY_OFFSET: usize = 1516;
@@ -98,9 +101,9 @@ fn per_key_color(key_colors: &[(u8, Color)], previous: &[(u8, Color)], usage: u8
         .map_or(Color::BLACK, |(_, c)| *c)
 }
 
-/// File holding the last direct frame ssgg sent, as `[usage][R][G][B]` entries. The board has no
+/// File holding the last direct frame opengg sent, as `[usage][R][G][B]` entries. The board has no
 /// colour read-back, so this is the only way a per-key request can leave the other keys alone.
-/// shortcut: only knows what ssgg sent; GG or on-board changes since then are invisible, upgrade if a
+/// shortcut: only knows what opengg sent; GG or on-board changes since then are invisible, upgrade if a
 /// read-back command is found.
 fn last_frame_path(product_id: u16) -> Option<std::path::PathBuf> {
     crate::config::Config::config_dir().map(|dir| dir.join(format!("direct-frame-{product_id:04x}.bin")))
@@ -315,7 +318,7 @@ impl ApexProTkl2023 {
 
     /// [EXPERIMENTAL] No brightness command is known for the direct models (GG scales colours in
     /// software), so remember the level and resend the last frame at it; later frames are scaled too.
-    /// shortcut: the level lives in this process only, so a later `ssgg` run sends full-brightness
+    /// shortcut: the level lives in this process only, so a later `opengg` run sends full-brightness
     /// colours until it sets brightness again; upgrade by persisting it next to the last frame once
     /// the daemon stops pre-scaling through `RgbController`.
     fn set_direct_brightness(&mut self, level: u8) -> Result<()> {
@@ -334,7 +337,7 @@ impl ApexProTkl2023 {
     }
 
     /// [EXPERIMENTAL] Per-key colours as one direct frame. A frame replaces every key and the board has
-    /// no known read-back, so unlisted keys keep the colour of the last frame ssgg sent (black if none).
+    /// no known read-back, so unlisted keys keep the colour of the last frame opengg sent (black if none).
     fn send_direct_key_colors(&mut self, key_colors: &[(u8, Color)]) -> Result<()> {
         for (usage, _) in key_colors.iter().filter(|(u, _)| !self.direct_keys().contains(u)) {
             tracing::warn!("HID usage {usage:#04x} is not addressable in direct mode; skipped");
@@ -374,6 +377,86 @@ impl ApexProTkl2023 {
     pub fn set_actuation_point_mm(&mut self, mm: f32) -> Result<()> {
         let command = ActuationCommand::from_mm(mm);
         self.set_actuation_point(command.actuation_point)
+    }
+
+    /// Draw a picture on the screen of the keyboard.
+    ///
+    /// The screen of the 2022/2024 platform takes the picture in one feature report
+    /// (`00 65` and the 640 bytes of the picture), so nothing else on the board is
+    /// touched: the lighting, the mappings and the actuation points stay as they
+    /// are. The picture goes out in the byte order the board takes, column by
+    /// column.
+    ///
+    /// [EXPERIMENTAL] the frame was measured on an Apex Pro 2024 (`0x1640`) with
+    /// GG running (2026-10-26); the picture has not been seen on the board yet.
+    pub fn write_screen_picture(&self, bitmap: &crate::screen::ScreenBitmap) -> Result<()> {
+        let picture = bitmap.to_layout(self.screen_layout());
+        let command = ScreenBitmapCommand { bitmap: &picture };
+
+        let report_builder = HidReportBuilder::new(HidDeviceType::Keyboard);
+        let mut buffer = [0u8; ScreenBitmapCommand::REPORT_SIZE];
+        let size = report_builder.build_report(command, &mut buffer)?;
+
+        self.inner
+            .send_feature(&buffer[..size], ScreenBitmapCommand::REPORT_SIZE)
+    }
+
+    /// Draw a picture on the keyboard's screen and commit it.
+    ///
+    /// The commit is the command GG sends behind the picture: without it the board
+    /// paints its own status bar over the top of the picture.
+    pub fn write_screen_picture_committed(&mut self, bitmap: &crate::screen::ScreenBitmap) -> Result<()> {
+        self.write_screen_picture(bitmap)?;
+
+        let report_builder = HidReportBuilder::new(HidDeviceType::Keyboard);
+        let mut buffer = [0u8; KEYBOARD_REPORT_SIZE];
+        let size = report_builder.build_report(ScreenCommitCommand, &mut buffer)?;
+        self.inner.send_raw(&buffer[..size])?;
+
+        Ok(())
+    }
+
+    /// Draw a picture on the keyboard's screen the way GG's screener does.
+    ///
+    /// This is the GameSense path of GG (`gamesense_oled_display`): the frame is `00 61 <640
+    /// bytes>`, the same feature report as the picture of the profile but with the command byte
+    /// of the screener. The board takes the whole panel for it, without the status bar it paints
+    /// over the picture of a profile.
+    ///
+    /// **Confirmed on hardware** on an Apex Pro 2024 (`0x1640`), 2026-11-15: one 643-byte
+    /// feature report `00 61 <640 bytes>` paints the whole panel with the icon and the figures of
+    /// the screener, and the board adds nothing of its own over it.
+    pub fn write_screen_picture_gamesense(&self, bitmap: &crate::screen::ScreenBitmap) -> Result<()> {
+        let picture = bitmap.to_layout(self.screen_layout());
+        let command = GameSenseOledDisplayCommand { bitmap: &picture };
+
+        let report_builder = HidReportBuilder::new(HidDeviceType::Keyboard);
+        let mut buffer = [0u8; GameSenseOledDisplayCommand::REPORT_SIZE];
+        let size = report_builder.build_report(command, &mut buffer)?;
+
+        self.inner
+            .send_feature(&buffer[..size], GameSenseOledDisplayCommand::REPORT_SIZE)
+    }
+
+    /// Give the screen back to the keyboard, as GG's engine does when a GameSense screen ends: its
+    /// `reset-zone-to-background-image` sends `disable_gamesense_oled`, `69` in an output report of 65
+    /// (`base_apex_legacy.lisp`, included by `apex_pro_2024.lisp`; `schermoreset.pcapng`, 2026-12-08, GG 80,
+    /// fw 4.16.8). The report goes out as built, report ID first, through the same write as the hardware-confirmed
+    /// on-board commands: the generic `send_raw` puts a second `00` in front of it, so the board read the command
+    /// as `00` (why `00 69` "did nothing" before, owner tests 2026-10-26 and 2026-12-08). Only the Apex Pro 2024
+    /// (`0x1640`): the 2022/2024 TKL family resets its screen with another command (`oled_reset_direct_write`),
+    /// which OpenGG does not send. Confirmed on an Apex Pro Gen 3 (`0x1640`, fw 4.16.8, Windows, 2026-12-08): the
+    /// keyboard shows its own screen again.
+    pub fn release_screen_picture(&mut self) -> Result<()> {
+        if self.inner.info().product_id != product_ids::APEX_PRO_2024 {
+            return Err(crate::Error::DeviceCommunication(
+                "giving the screen back is only known for the Apex Pro 2024".to_string(),
+            ));
+        }
+        let report_builder = HidReportBuilder::new(HidDeviceType::Keyboard);
+        let mut buffer = [0u8; KEYBOARD_REPORT_SIZE];
+        let size = report_builder.build_report(ScreenCommitCommand, &mut buffer)?;
+        self.inner.write_profile_packet(&buffer[..size])
     }
 }
 
@@ -415,6 +498,100 @@ impl Device for ApexProTkl2023 {
 
 // Delegate Keyboard trait
 crate::impl_keyboard_with_delegation!(ApexProTkl2023, {
+    /// The on-board profile protocol of the keyboard, when it has one.
+    ///
+    /// The class serves the whole legacy platform (the Apex Pro, the Apex Pro TKL, the Apex Pro 2024
+    /// and their siblings) beside the 2022+ family: the family decides whether the keyboard speaks the
+    /// legacy profile protocol at all, and the codec of the family carries its payload layout.
+    fn onboard_codec(&self) -> Option<&'static dyn crate::devices::keyboards::onboard::OnboardProfileCodec> {
+        self.inner.onboard_codec()
+    }
+
+    fn begin_onboard_transaction(&self) -> Result<crate::devices::keyboards::io_gate::DeviceIoGuard<'_>> {
+        self.inner.begin_onboard_transaction()
+    }
+
+    /// Read one on-board profile slot (0-based).
+    async fn read_onboard_profile(&self, slot: u8) -> Result<crate::devices::keyboards::onboard::ProfileImage> {
+        self.inner.read_onboard_profile(slot).await
+    }
+
+    /// Read `pulls` resource-buffer windows of one on-board profile slot (0-based), for a backup.
+    async fn read_onboard_profile_region(
+        &self,
+        slot: u8,
+        pulls: usize,
+    ) -> Result<crate::devices::keyboards::onboard::ProfileImage> {
+        self.inner.read_onboard_profile_region(slot, pulls).await
+    }
+
+    /// Restore one verified backup image into one slot without deploying it.
+    async fn restore_onboard_profile_region(
+        &self,
+        slot: u8,
+        region: &[u8],
+    ) -> Result<crate::devices::keyboards::onboard::WriteStats> {
+        self.inner.restore_onboard_profile_region(slot, region).await
+    }
+
+    async fn canary_write_onboard(
+        &self,
+        plan: &crate::devices::keyboards::apex_pro::gen3::editor::CanaryPlan,
+    ) -> Result<crate::devices::keyboards::onboard::WriteStats> {
+        self.inner.canary_write_onboard(plan).await
+    }
+
+    async fn canary_deploy_onboard(
+        &self,
+        proof: &crate::devices::keyboards::apex_pro::gen3::editor::DeployProof,
+    ) -> Result<()> {
+        self.inner.canary_deploy_onboard(proof).await
+    }
+
+    /// Write one on-board profile slot (0-based) with `payload` bytes.
+    async fn write_onboard_profile(
+        &self,
+        slot: u8,
+        payload: &[u8],
+    ) -> Result<crate::devices::keyboards::onboard::WriteStats> {
+        self.inner.write_onboard_profile(slot, payload).await
+    }
+
+    /// Make the keyboard run a profile slot.
+    async fn load_onboard_profile(&self, slot: u8) -> Result<()> {
+        self.inner.load_onboard_profile(slot).await
+    }
+
+    /// The 2022/2024 keyboards with an OLED take the picture in one frame.
+    fn has_screen(&self) -> bool {
+        self.inner.info().product_id != product_ids::APEX_PRO_MINI_2024 && self.uses_new_protocol()
+    }
+
+    /// The picture of these keyboards goes out column by column.
+    fn screen_layout(&self) -> crate::screen::BitmapLayout {
+        crate::screen::BitmapLayout::Vertical
+    }
+
+    /// Send one command byte, for the development tools.
+    async fn write_raw_command(&mut self, code: u8) -> Result<()> {
+        let mut buffer = [0u8; KEYBOARD_REPORT_SIZE];
+        buffer[1] = code;
+        // Written as it is: `send_raw` would put a second report ID in front and the board would read `00`.
+        self.inner.write_profile_packet(&buffer)
+    }
+
+    async fn write_screen(&mut self, bitmap: &crate::screen::ScreenBitmap, _slot: u8) -> Result<()> {
+        self.write_screen_picture_committed(bitmap)
+    }
+
+    async fn write_screen_gamesense(&mut self, bitmap: &crate::screen::ScreenBitmap) -> Result<()> {
+        self.write_screen_picture_gamesense(bitmap)
+    }
+
+    async fn release_screen(&mut self) -> Result<()> {
+        self.release_screen_picture()
+    }
+
     async fn set_color(&mut self, color: Color) -> Result<()> {
         if self.uses_new_protocol() {
             return self.send_direct_rgb_new_protocol(color);
@@ -429,6 +606,15 @@ crate::impl_keyboard_with_delegation!(ApexProTkl2023, {
             return self.send_direct_rgb_new_protocol(color);
         }
         self.inner.set_zone_colors(colors).await
+    }
+
+    fn lighting_zone_count(&self) -> usize {
+        if self.uses_new_protocol() {
+            // The current direct-mode zone writer uses one colour for the entire board.
+            1
+        } else {
+            self.inner.zone_count()
+        }
     }
 
     async fn apply(&mut self) -> Result<()> {
@@ -520,6 +706,29 @@ impl DerefMut for ApexProTkl2023 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_zone_writer_reports_one_effective_zone() {
+        assert_eq!(keyboard_for(product_ids::APEX_PRO_TKL_2023).lighting_zone_count(), 1);
+    }
+
+    /// La classe che guida la famiglia Apex Pro risponde con il codec del profilo on-board.
+    ///
+    /// Il `0x1640` (Apex Pro 2024) e' costruito da questa classe: senza la delega del codec la
+    /// tastiera non risponde al protocollo del profilo, e non si puo' ne' leggerlo ne' scriverlo.
+    #[test]
+    fn the_class_answers_the_codec_of_its_family() {
+        let apex_pro = keyboard_for(product_ids::APEX_PRO_2024);
+        assert!(apex_pro.supports_onboard_profile());
+        assert!(matches!(
+            apex_pro.onboard_codec().map(|codec| codec.family_name()),
+            Some(name) if name == "Apex Pro"
+        ));
+
+        // La famiglia 2022+ parla l'altro protocollo: nessun profilo legacy.
+        let tkl_2023 = keyboard_for(product_ids::APEX_PRO_TKL_2023);
+        assert!(!tkl_2023.supports_onboard_profile());
+    }
 
     fn keyboard_for(product_id: u16) -> ApexProTkl2023 {
         let info = DeviceInfo {
@@ -772,5 +981,16 @@ mod tests {
         assert_eq!(*TKL_KEYS.last().unwrap(), 0xFB, "logo LED must be addressed");
         // The direct packet is a 3-byte header plus 4 bytes per key.
         assert!(3 + TKL_KEYS.len() * 4 <= APEX_2023_PACKET_LENGTH);
+    }
+    #[test]
+    fn screen_release_report_matches_gg() {
+        use crate::devices::hid_reports::{HidDeviceType, HidReportBuilder, KEYBOARD_REPORT_SIZE, ScreenCommitCommand};
+        // `schermoreset.pcapng`: GG's 69 is the report ID, 69, then 63 zeros. The buffer is written as it is
+        // (`write_profile_packet`), so the board reads 69 as the command.
+        let builder = HidReportBuilder::new(HidDeviceType::Keyboard);
+        let mut out = [0xFFu8; KEYBOARD_REPORT_SIZE];
+        assert_eq!(builder.build_report(ScreenCommitCommand, &mut out).unwrap(), 65);
+        assert_eq!(out[..2], [0, 0x69]);
+        assert!(out[2..].iter().all(|b| *b == 0));
     }
 }

@@ -1,6 +1,6 @@
+use opengg::rgb::Color;
 use std::hint::black_box;
 use std::time::Instant;
-use steelseries_gg::rgb::Color;
 
 fn main() {
     let iterations = 10_000_000;

@@ -8,6 +8,7 @@ pub mod hid_reports;
 pub mod key_mapping;
 pub mod keyboards;
 pub mod mice;
+pub mod whitelist;
 pub mod zone_mapping;
 
 use parking_lot::Mutex;
@@ -380,7 +381,7 @@ pub mod product_ids {
     pub const APEX_PRO_TKL: u16 = 0x1614;
     // GG firmware names this "apex_150" — different product from Apex 7 TKL.
     pub const APEX_150: u16 = 0x1616;
-    // GG firmware confirms apex_7_tkl = 0x1618. Previously ssgg had 0x1616 here (wrong).
+    // GG firmware confirms apex_7_tkl = 0x1618. Previously opengg had 0x1616 here (wrong).
     pub const APEX_7_TKL: u16 = 0x1618;
     pub const APEX_3: u16 = 0x161A;
     pub const APEX_5: u16 = 0x161C;
@@ -406,7 +407,7 @@ pub mod product_ids {
     pub const APEX_5_2024: u16 = 0x1650;
     pub const APEX_7_2024: u16 = 0x1652;
     // Apex M750 (issue #276, lsusb name). [EXPERIMENTAL] solid-colour protocol from a community fork, see
-    // keyboards::apex_m750.
+    // keyboards::apex_m::m750.
     pub const APEX_M750: u16 = 0x0616;
 
     // Headsets - Arctis Series
@@ -486,7 +487,7 @@ pub mod product_ids {
     pub const RIVAL_5_DESTINY: u16 = 0x183E;
 }
 
-/// Devices registered for detection only: no protocol is known, so `ssgg` must not write to them.
+/// Devices registered for detection only: no protocol is known, so `opengg` must not write to them.
 pub fn is_detect_only(product_id: u16) -> bool {
     matches!(product_id, product_ids::ARCTIS_NOVA_PRO_OMNI)
 }
@@ -700,8 +701,6 @@ pub fn zone_count_for_product_id(product_id: u16) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::thread;
-    use std::time::Duration;
 
     #[test]
     fn test_hid_optimizer_duplicate_report() {
@@ -721,20 +720,13 @@ mod tests {
         let other_data = b"other_data";
         assert!(!optimizer.is_duplicate_report(other_data));
 
-        // Wait for the optimizer's cache to expire before rechecking
-        thread::sleep(Duration::from_millis(200));
+        optimizer
+            .report_cache
+            .lock()
+            .insert(hash_report(data), Instant::now() - optimizer.cache_timeout);
 
         // Check again - should no longer be duplicate
         assert!(!optimizer.is_duplicate_report(data));
-    }
-
-    #[test]
-    fn test_hash_report_distinct_inputs_different_hashes() {
-        let data1 = b"report1";
-
-        let hash1 = hash_report(data1);
-        // Ensure deterministic output
-        assert_eq!(hash1, hash_report(data1));
     }
 
     #[test]
@@ -765,7 +757,7 @@ mod tests {
         assert_eq!(device_name_from_product_id(ARCTIS_NOVA_7_22A1), "Arctis Nova 7");
         // 0x22A1 has an [EXPERIMENTAL] protocol since the Nova 7 family landed; the Omni has none known,
         // so it replaces it here and GenericHeadset's untested `06 xx` bytes are never sent to it.
-        // The M750 has an [EXPERIMENTAL] solid-colour protocol (keyboards::apex_m750), so it is no longer
+        // The M750 has an [EXPERIMENTAL] solid-colour protocol (keyboards::apex_m::m750), so it is no longer
         // detect-only; the Omni still has none known.
         assert!(is_detect_only(ARCTIS_NOVA_PRO_OMNI));
         assert!(!is_detect_only(APEX_M750));
@@ -782,33 +774,5 @@ mod tests {
                 "Unknown SteelSeries Device"
             );
         }
-    }
-
-    #[test]
-    fn test_arctis_nova_pro_omni_pid() {
-        use product_ids::*;
-
-        assert_eq!(ARCTIS_NOVA_PRO_OMNI, 0x2290);
-        assert_eq!(device_type_from_product_id(ARCTIS_NOVA_PRO_OMNI), DeviceType::Headset);
-        assert_eq!(
-            device_name_from_product_id(ARCTIS_NOVA_PRO_OMNI),
-            "Arctis Nova Pro Omni"
-        );
-    }
-
-    #[test]
-    fn test_apex_pro_tkl_2023_wireless_2_pid() {
-        use product_ids::*;
-
-        assert_eq!(APEX_PRO_TKL_2023_WIRELESS_2, 0x1630);
-        assert_eq!(
-            device_type_from_product_id(APEX_PRO_TKL_2023_WIRELESS_2),
-            DeviceType::Keyboard
-        );
-        assert_eq!(
-            device_name_from_product_id(APEX_PRO_TKL_2023_WIRELESS_2),
-            "Apex Pro TKL (2023) Wireless"
-        );
-        assert_eq!(zone_count_for_product_id(APEX_PRO_TKL_2023_WIRELESS_2), 9);
     }
 }

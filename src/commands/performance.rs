@@ -3,10 +3,10 @@ use std::time::{Duration, Instant};
 
 use tokio::task::yield_now;
 
-use steelseries_gg::devices::{DeviceInfo, DeviceManager, DeviceType};
-use steelseries_gg::fs_utils::{secure_write, secure_write_async};
-use steelseries_gg::rgb::{Color, Effect, RgbController, WaveDirection};
-use steelseries_gg::{Error, Result};
+use opengg::devices::{DeviceInfo, DeviceManager, DeviceType};
+use opengg::fs_utils::{secure_write, secure_write_async};
+use opengg::rgb::{Color, Effect, RgbController, WaveDirection};
+use opengg::{Error, Result};
 
 use crate::cli::PerformanceAction;
 use crate::deduped_devices;
@@ -317,8 +317,8 @@ pub(crate) async fn cmd_test_device(
     benchmark: bool,
     verbose: bool,
 ) -> Result<()> {
+    use opengg::validation::{RgbValidator, print_test_results};
     use std::io::{self, IsTerminal};
-    use steelseries_gg::validation::{RgbValidator, print_test_results};
 
     // Create validator with benchmark mode if requested
     let mut validator = RgbValidator::new();
@@ -333,7 +333,7 @@ pub(crate) async fn cmd_test_device(
         .find(|d| d.path.contains(device) || d.name.to_lowercase().contains(&device_lower))
         .ok_or_else(|| {
             Error::Other(format!(
-                "Device '{}' not found. Use 'ssgg devices' to list available devices.",
+                "Device '{}' not found. Use 'opengg devices' to list available devices.",
                 device
             ))
         })?;
@@ -411,8 +411,8 @@ pub(crate) async fn cmd_verify_performance(
     effect_name: &str,
     output: Option<String>,
 ) -> Result<()> {
+    use opengg::performance::PerformanceMonitor;
     use std::io::{self, IsTerminal, Write};
-    use steelseries_gg::performance::PerformanceMonitor;
     use tokio::time::{Duration, interval};
 
     // Find first keyboard device
@@ -458,7 +458,7 @@ pub(crate) async fn cmd_verify_performance(
 
     // Determine target FPS for effect
 
-    let complexity = steelseries_gg::performance::calculate_effect_complexity(&effect);
+    let complexity = opengg::performance::calculate_effect_complexity(&effect);
     monitor.set_effect_complexity(complexity);
 
     let use_colors = io::stdout().is_terminal();

@@ -2,9 +2,13 @@
 //!
 //! A complete open-source replacement for SteelSeries GG on Linux.
 
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod autostart;
 mod cli;
 mod commands;
 mod daemon;
+mod instance;
 
 use clap::Parser;
 
@@ -12,25 +16,29 @@ use crate::cli::{
     ActuationAction, Cli, Commands, HeadsetAction, MouseAction, PerKeyAction, PollrateAction, ProfileAction,
     RemapAction, RgbAction, parse_key_name, require_color,
 };
+#[cfg(all(windows, feature = "gui"))]
+use crate::commands::cmd_app;
+#[cfg(feature = "gui")]
+use crate::commands::cmd_gui;
 use crate::commands::{
-    cmd_bug_report, cmd_gui, cmd_hid_logs, cmd_onboard, cmd_performance, cmd_status, cmd_test_device, cmd_validate,
-    cmd_verify_performance,
+    cmd_bug_report, cmd_hid_logs, cmd_onboard, cmd_performance, cmd_screen, cmd_stats, cmd_status, cmd_test_device,
+    cmd_validate, cmd_verify_performance,
 };
 use crate::daemon::{cmd_daemon, cmd_server};
 use tracing::{Level, info};
 use tracing_subscriber::FmtSubscriber;
 
-use steelseries_gg::config::Config;
-use steelseries_gg::device_state::{DeviceId, DeviceStateStore, KeyboardState};
-use steelseries_gg::devices::keyboards::Keyboard;
-use steelseries_gg::devices::{
+use opengg::config::Config;
+use opengg::device_state::{DeviceId, DeviceStateStore, KeyboardState};
+use opengg::devices::keyboards::Keyboard;
+use opengg::devices::{
     DeviceInfo, DeviceManager, DeviceType, KeyAddress, KeyId,
     diagnostics::{init_global_diagnostics, with_global_diagnostics},
     discovery::print_device_summary,
 };
-use steelseries_gg::profiles::{KeyboardProfile, Profile, ProfileManager};
-use steelseries_gg::rgb::{Color, Effect, WaveDirection};
-use steelseries_gg::{Error, Result};
+use opengg::profiles::{KeyboardProfile, Profile, ProfileManager};
+use opengg::rgb::{Color, Effect, WaveDirection};
+use opengg::{Error, Result};
 
 use colored::Colorize;
 
@@ -44,10 +52,10 @@ use crate::cli::normalize_volume;
 use crate::cli::{SonarAction, StreamerAction, parse_sonar_channel};
 
 #[cfg(feature = "audio")]
-use steelseries_gg::audio::AudioMixer;
+use opengg::audio::AudioMixer;
 
 #[cfg(feature = "sonar")]
-use steelseries_gg::audio::SonarClient;
+use opengg::audio::SonarClient;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -69,7 +77,21 @@ async fn main() -> Result<()> {
         init_global_diagnostics(false)?;
     }
 
-    match cli.command {
+    // Without a command, Windows starts the app: the editor window, the tray
+    // icon and the device control behind them. Everywhere else the help is
+    // printed.
+    let Some(command) = cli.command else {
+        #[cfg(all(windows, feature = "gui"))]
+        cmd_app()?;
+        #[cfg(not(windows))]
+        {
+            use clap::CommandFactory;
+            Cli::command().print_help()?;
+        }
+        return Ok(());
+    };
+
+    match command {
         Commands::Devices => {
             let manager = new_device_manager()?;
             cmd_devices(&manager)?;
@@ -129,9 +151,10 @@ async fn main() -> Result<()> {
             }
         }
 
-        Commands::Gui { port } => {
+        #[cfg(feature = "gui")]
+        Commands::Gui => {
             let manager = new_device_manager()?;
-            cmd_gui(&manager, port).await?;
+            cmd_gui(&manager)?;
         }
 
         Commands::Server { port } => {
@@ -170,9 +193,40 @@ async fn main() -> Result<()> {
             cmd_hid_logs(file, device.as_deref()).await?;
         }
 
-        Commands::Daemon => {
+        Commands::Daemon { hidden } => {
+            if hidden {
+                // The autostart entry passes this: a login leaves no window.
+                autostart::hide_console();
+            }
             let manager = new_device_manager()?;
-            cmd_daemon(manager).await?;
+            cmd_daemon(manager, None).await?;
+        }
+
+        Commands::CpuSensorTask { action, sid } => {
+            #[cfg(windows)]
+            std::process::exit(
+                match opengg::stats::cpu_sensor_task_command(action == "install", &sid) {
+                    Ok(()) => 0,
+                    Err(code) => i32::from(code),
+                },
+            );
+            #[cfg(not(windows))]
+            {
+                let _ = (action, sid);
+                anyhow::bail!("The CPU sensor task exists on Windows only");
+            }
+        }
+
+        Commands::Autostart { action } => {
+            autostart::cmd(action)?;
+        }
+
+        Commands::Stats { json, watch, interval } => {
+            cmd_stats(json, watch, interval).await?;
+        }
+
+        Commands::Screen { action } => {
+            cmd_screen(action).await?;
         }
 
         Commands::TestDevice {
@@ -194,7 +248,7 @@ async fn main() -> Result<()> {
         }
 
         Commands::Fuzz { start, end, delay } => {
-            use steelseries_gg::devices::fuzz::{FuzzParams, PayloadPattern, fuzz_keyboard_protocol};
+            use opengg::devices::fuzz::{FuzzParams, PayloadPattern, fuzz_keyboard_protocol};
 
             let manager = new_device_manager()?;
             let params = FuzzParams {
@@ -475,27 +529,49 @@ async fn cmd_remap(action: RemapAction) -> Result<()> {
     }
 }
 
-fn print_remap_bindings(bindings: &steelseries_gg::input::BindingSet) {
-    use steelseries_gg::input::Action;
+fn print_remap_bindings(bindings: &opengg::input::BindingSet) {
+    use opengg::input::Action;
 
     for (source, action) in bindings.sorted() {
         let target = match action {
             Action::Key(key) => key.to_string(),
             Action::Combo(keys) => keys.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(" + "),
+            Action::Text(text) => format!("text \"{}\"", text.text()),
+            Action::Macro(steps) => {
+                let keys: Vec<String> = steps
+                    .iter()
+                    .map(|step| {
+                        step.keys
+                            .iter()
+                            .map(|key| key.to_string())
+                            .collect::<Vec<String>>()
+                            .join("+")
+                    })
+                    .collect();
+                format!("macro {}", keys.join(" then "))
+            }
+            Action::Command(command) => {
+                let mut line = command.program.clone();
+                for argument in &command.args {
+                    line.push(' ');
+                    line.push_str(argument);
+                }
+                format!("run {line}")
+            }
         };
         println!("  {source} -> {target}");
     }
 }
 
 #[cfg(not(all(feature = "remap", target_os = "linux")))]
-async fn run_remap(_bindings: steelseries_gg::input::BindingSet, _product_id: Option<u16>) -> Result<()> {
+async fn run_remap(_bindings: opengg::input::BindingSet, _product_id: Option<u16>) -> Result<()> {
     Err(Error::Other(
         "the key remapper is not available in this build (it needs Linux and the `remap` cargo feature)".to_string(),
     ))
 }
 
 #[cfg(all(feature = "remap", target_os = "linux"))]
-async fn run_remap(bindings: steelseries_gg::input::BindingSet, product_id: Option<u16>) -> Result<()> {
+async fn run_remap(bindings: opengg::input::BindingSet, product_id: Option<u16>) -> Result<()> {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::signal::unix::{SignalKind, signal};
@@ -512,7 +588,7 @@ async fn run_remap(bindings: steelseries_gg::input::BindingSet, product_id: Opti
     let stop = Arc::new(AtomicBool::new(false));
     let worker_stop = Arc::clone(&stop);
     let mut worker =
-        tokio::task::spawn_blocking(move || steelseries_gg::input::linux::run(&bindings, product_id, &worker_stop));
+        tokio::task::spawn_blocking(move || opengg::input::linux::run(&bindings, product_id, &worker_stop));
     let mut terminate = signal(SignalKind::terminate())?;
 
     tokio::select! {
@@ -945,7 +1021,7 @@ async fn cmd_profile(action: ProfileAction) -> Result<()> {
 }
 
 async fn cmd_pollrate(action: PollrateAction) -> Result<()> {
-    use steelseries_gg::pollrate::{DeviceType, PollRate, get_poll_rate, set_poll_rate};
+    use opengg::pollrate::{DeviceType, PollRate, get_poll_rate, set_poll_rate};
 
     match action {
         PollrateAction::Mouse { rate, persistent } => {
@@ -991,7 +1067,7 @@ async fn cmd_pollrate(action: PollrateAction) -> Result<()> {
         }
 
         PollrateAction::Status => {
-            fn print_pollrate_result(label: &str, result: steelseries_gg::error::Result<PollRate>) {
+            fn print_pollrate_result(label: &str, result: opengg::error::Result<PollRate>) {
                 match result {
                     Ok(rate) => println!("  {label}: {} Hz", rate.to_hz()),
                     Err(e) if e.to_string().contains("not supported by this device's HID driver") => {

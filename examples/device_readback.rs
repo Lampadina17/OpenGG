@@ -1,8 +1,8 @@
 // Hardware probe (not a test): needs a connected SteelSeries keyboard.
 // Run with `cargo run --example device_readback` to check whether the device acknowledges RGB commands.
 
-use steelseries_gg::devices::{DeviceManager, DeviceType};
-use steelseries_gg::rgb::Color;
+use opengg::devices::{DeviceManager, DeviceType};
+use opengg::rgb::Color;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

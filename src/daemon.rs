@@ -3,18 +3,18 @@ use tracing::{debug, info, warn};
 use crate::cli::parse_zone_number;
 use crate::deduped_devices;
 
-use steelseries_gg::Result;
-use steelseries_gg::config::Config;
-use steelseries_gg::device_state::{DeviceId, DeviceStateStore, KeyboardState};
-use steelseries_gg::devices::headsets::Headset;
-use steelseries_gg::devices::keyboards::Keyboard;
-use steelseries_gg::devices::{
+use opengg::Result;
+use opengg::config::Config;
+use opengg::device_state::{DeviceId, DeviceStateStore, KeyboardState, Lighting};
+use opengg::devices::headsets::Headset;
+use opengg::devices::keyboards::Keyboard;
+use opengg::devices::{
     DeviceInfo, DeviceManager, DeviceType,
     discovery::{DeviceFingerprint, HotPlugEvent, print_device_summary},
 };
-use steelseries_gg::gamesense::GameSenseServer;
-use steelseries_gg::profiles::ProfileManager;
-use steelseries_gg::rgb::{Color, Effect, RgbController};
+use opengg::gamesense::GameSenseServer;
+use opengg::profiles::ProfileManager;
+use opengg::rgb::{Color, Effect, RgbController};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -41,10 +41,53 @@ pub(crate) struct DaemonState {
     profile_manager: Option<ProfileManager>,
     /// State store for persisting device states
     state_store: DeviceStateStore,
+    /// Which keyboards another program lights: opengg does not paint them.
+    external: ExternalLighting,
+}
+
+/// Which keyboards another program lights, each keyboard on its own (`[devices."…"] external` in config.toml).
+#[derive(Default)]
+struct ExternalLighting {
+    /// What a keyboard without a section of its own gets (`[lighting] external`).
+    default: bool,
+    /// Each keyboard's own choice, by `config::device_key`.
+    devices: HashMap<String, bool>,
+}
+
+impl ExternalLighting {
+    fn from_config(config: &Config) -> Self {
+        Self {
+            default: config.lighting.external,
+            devices: config
+                .devices
+                .iter()
+                .map(|(key, settings)| (key.clone(), settings.external))
+                .collect(),
+        }
+    }
+
+    fn key(vendor_id: u16, product_id: u16, serial: Option<&str>) -> String {
+        opengg::config::device_key(vendor_id, product_id, serial)
+    }
+
+    fn of_info(&self, info: &DeviceInfo) -> bool {
+        let key = Self::key(info.vendor_id, info.product_id, info.serial_number.as_deref());
+        self.devices.get(&key).copied().unwrap_or(self.default)
+    }
+
+    fn of_device(&self, device: &DeviceId) -> bool {
+        let key = Self::key(device.vendor_id, device.product_id, device.serial_number.as_deref());
+        self.devices.get(&key).copied().unwrap_or(self.default)
+    }
+
+    fn set(&mut self, device: &DeviceId, external: bool) {
+        let key = Self::key(device.vendor_id, device.product_id, device.serial_number.as_deref());
+        self.devices.insert(key, external);
+    }
 }
 
 impl DaemonState {
-    async fn new() -> Result<Self> {
+    async fn new(external: ExternalLighting) -> Result<Self> {
         let state_store = DeviceStateStore::new_async().await?;
         let profile_manager = ProfileManager::new().await.ok(); // Optional - don't fail if profiles unavailable
 
@@ -55,6 +98,7 @@ impl DaemonState {
             device_fingerprints: HashMap::new(),
             profile_manager,
             state_store,
+            external,
         })
     }
 
@@ -67,7 +111,7 @@ impl DaemonState {
     ) -> Result<()> {
         let serial = info.serial_number.clone().unwrap_or_else(|| "unknown".to_string());
 
-        if steelseries_gg::devices::is_detect_only(info.product_id) {
+        if opengg::devices::is_detect_only(info.product_id) {
             info!("Hot-plug: {} detected (detect-only, not opened)", info.name);
             return Ok(());
         }
@@ -90,7 +134,11 @@ impl DaemonState {
 
                         // Try to restore state from state store
                         let device_id = DeviceId::from(info);
-                        if let Some(device_state) = self.state_store.get(&device_id) {
+                        if self.external.of_info(info) {
+                            // Another program manages the lights: opengg does
+                            // not touch them.
+                            info!("{} is left to the program that manages the lights", info.name);
+                        } else if let Some(device_state) = self.state_store.get(&device_id) {
                             if let Some(ref keyboard_state) = device_state.keyboard {
                                 rgb_controller.set_effect(keyboard_state.effect.clone());
                                 rgb_controller.set_brightness(keyboard_state.brightness as f32 / 100.0);
@@ -138,6 +186,9 @@ impl DaemonState {
                         return Err(e);
                     }
                 }
+            }
+            DeviceType::Headset if !opengg::devices::whitelist::is_tested_headset(info.product_id) => {
+                debug!("Hot-plug: Ignoring headset (not tested end to end): {}", info.name);
             }
             DeviceType::Headset => {
                 info!("Hot-plug: Adding headset: {} ({})", info.name, fingerprint.to_id());
@@ -232,7 +283,19 @@ impl DaemonState {
     }
 }
 
-pub(crate) async fn cmd_daemon(mut manager: DeviceManager) -> Result<()> {
+pub(crate) async fn cmd_daemon(
+    mut manager: DeviceManager,
+    rgb_requests: Option<tokio::sync::mpsc::UnboundedReceiver<Lighting>>,
+) -> Result<()> {
+    // One daemon feeds the screens and owns the GameSense port. A second one
+    // would write the same frames over the first and lose the port, so it
+    // leaves the keyboards to the daemon that is already there. This is what
+    // keeps the autostart entry and a daemon started by hand from colliding.
+    let Some(_claim) = crate::instance::claim() else {
+        info!("Another OpenGG daemon is already running; leaving the devices to it");
+        return Ok(());
+    };
+
     info!("Starting SteelSeries GG daemon");
 
     let config = Config::load_async().await?;
@@ -241,7 +304,9 @@ pub(crate) async fn cmd_daemon(mut manager: DeviceManager) -> Result<()> {
     apply_saved_poll_rates(&config).await;
 
     // Initialize daemon state
-    let daemon_state = Arc::new(RwLock::new(DaemonState::new().await?));
+    let daemon_state = Arc::new(RwLock::new(
+        DaemonState::new(ExternalLighting::from_config(&config)).await?,
+    ));
 
     // Set up and start hot-plug monitoring
     let hotplug_stop_tx = setup_hotplug_monitoring(&mut manager, daemon_state.clone()).await?;
@@ -249,8 +314,27 @@ pub(crate) async fn cmd_daemon(mut manager: DeviceManager) -> Result<()> {
     // Discover and open devices initially
     initialize_devices(&manager, daemon_state.clone()).await;
 
+    // The pictures of the screen events go to the screen writer over a channel
+    // of its own: the state lock belongs to the animation loop, and waiting for
+    // it would push the cycle of the screen over its period.
+    let (screen_pictures_tx, screen_pictures_rx) = tokio::sync::mpsc::unbounded_channel();
+
     // Start GameSense server in background if enabled
-    start_gamesense_server(&config, daemon_state.clone());
+    let gamesense = start_gamesense_server(&config, daemon_state.clone(), screen_pictures_tx.clone());
+
+    // Publish the system statistics as GameSense events
+    match gamesense {
+        Some(server) => {
+            start_stats_producer(&config, server.clone());
+            // The screen starts as the user last left it: Off, Monitor (and its statistic) or Image.
+            server.set_display_control(opengg::gamesense::DisplayControl::from_saved(&config.stats));
+            start_screen_writer(&config, screen_pictures_rx, server);
+        }
+        None if config.stats.enabled => {
+            warn!("System stats producer needs the GameSense server, which is disabled");
+        }
+        None => {}
+    }
 
     // Use provided device manager
     print_device_summary(&manager);
@@ -262,7 +346,7 @@ pub(crate) async fn cmd_daemon(mut manager: DeviceManager) -> Result<()> {
 
     // Spawn RGB animation loop with adaptive timing and performance monitoring
     let daemon_state_anim = daemon_state.clone();
-    let animation_task = tokio::spawn(run_animation_loop(daemon_state_anim));
+    let animation_task = tokio::spawn(run_animation_loop(daemon_state_anim, rgb_requests));
 
     // Set up graceful shutdown on SIGTERM (systemd stop) and SIGINT (Ctrl+C)
     wait_for_shutdown().await?;
@@ -285,7 +369,7 @@ pub(crate) async fn cmd_daemon(mut manager: DeviceManager) -> Result<()> {
 }
 
 async fn apply_saved_poll_rates(config: &Config) {
-    use steelseries_gg::pollrate::{DeviceType, PollRate, set_poll_rate};
+    use opengg::pollrate::{DeviceType, PollRate, set_poll_rate};
 
     if let Some(mouse_hz) = config.poll_rate.mouse_hz {
         match PollRate::from_hz(mouse_hz) {
@@ -392,59 +476,327 @@ async fn initialize_devices(manager: &DeviceManager, daemon_state: Arc<RwLock<Da
     }
 }
 
-fn start_gamesense_server(config: &Config, daemon_state: Arc<RwLock<DaemonState>>) {
-    if config.gamesense.enabled {
-        let gs_bind = config.gamesense.bind_address.clone();
-        let gs_port = config.gamesense.port;
-        let daemon_state_clone = daemon_state.clone();
+fn start_gamesense_server(
+    config: &Config,
+    daemon_state: Arc<RwLock<DaemonState>>,
+    screen_pictures: tokio::sync::mpsc::UnboundedSender<(Option<u8>, opengg::screen::ScreenBitmap)>,
+) -> Option<Arc<GameSenseServer>> {
+    if !config.gamesense.enabled {
+        info!("GameSense server disabled in config");
+        return None;
+    }
 
-        tokio::spawn(async move {
-            match GameSenseServer::new(&gs_bind, gs_port) {
-                Ok(server) => {
-                    // Set RGB callback to update overlays with optimized async handling
-                    server
-                        .set_rgb_callback(move |zone: &str, r: u8, g: u8, b: u8| {
-                            let state = &daemon_state_clone; // Use reference instead of double-cloning
-                            let zone_owned = zone.to_string();
+    let gs_bind = config.gamesense.bind_address.clone();
+    let gs_port = config.gamesense.port;
+    let daemon_state_clone = daemon_state.clone();
 
-                            // Use a more efficient approach - avoid spawning tasks for simple operations
-                            let color = Color::new(r, g, b);
-                            let expiry = std::time::Instant::now() + Duration::from_secs(30);
+    let server = match GameSenseServer::new(&gs_bind, gs_port) {
+        Ok(server) => Arc::new(server),
+        Err(e) => {
+            tracing::error!("Failed to create GameSense server: {}", e);
+            return None;
+        }
+    };
 
-                            // Use try_write to avoid blocking if the lock is busy
-                            if let Ok(mut state_guard) = state.try_write() {
-                                Arc::make_mut(&mut state_guard.gamesense_overlays)
-                                    .insert(zone_owned.clone(), (color, expiry));
-                                tracing::debug!("GameSense overlay: {} = {:?}", zone_owned, color);
-                            } else {
-                                // If we can't get the lock immediately, spawn a task
-                                let state_clone = daemon_state_clone.clone();
-                                let zone_deferred = zone_owned.clone();
-                                tokio::spawn(async move {
-                                    let mut state = state_clone.write().await;
-                                    Arc::make_mut(&mut state.gamesense_overlays)
-                                        .insert(zone_deferred.clone(), (color, expiry));
-                                    tracing::debug!("GameSense overlay (deferred): {} = {:?}", zone_deferred, color);
-                                });
-                            }
-                        })
-                        .await;
-
-                    if let Err(e) = server.run().await {
-                        tracing::error!("GameSense server error: {}", e);
-                    }
-                }
-                Err(e) => tracing::error!("Failed to create GameSense server: {}", e),
-            }
+    let server_task = server.clone();
+    tokio::spawn(async move {
+        // The screen events of the GameSense server are drawn here; the picture
+        // goes to the screen writer, which puts it on a device.
+        server_task.set_screen_callback(move |event| {
+            let picture = event.render();
+            tracing::debug!("screen event: {}", event.summary());
+            // GG shows the events of its System Monitor one after the other, so
+            // the picture of every event waits for the writer, which takes them
+            // in turn.
+            let _ = screen_pictures.send((event.icon_id, picture));
         });
 
-        info!(
-            "GameSense server starting on {}:{}",
-            config.gamesense.bind_address, config.gamesense.port
-        );
-    } else {
-        info!("GameSense server disabled in config");
+        // Set RGB callback to update overlays with optimized async handling
+        server_task
+            .set_rgb_callback(move |zone: &str, r: u8, g: u8, b: u8| {
+                let state = &daemon_state_clone; // Use reference instead of double-cloning
+                let zone_owned = zone.to_string();
+
+                // Use a more efficient approach - avoid spawning tasks for simple operations
+                let color = Color::new(r, g, b);
+                let expiry = std::time::Instant::now() + Duration::from_secs(30);
+
+                // Use try_write to avoid blocking if the lock is busy
+                if let Ok(mut state_guard) = state.try_write() {
+                    Arc::make_mut(&mut state_guard.gamesense_overlays).insert(zone_owned.clone(), (color, expiry));
+                    tracing::debug!("GameSense overlay: {} = {:?}", zone_owned, color);
+                } else {
+                    // If we can't get the lock immediately, spawn a task
+                    let state_clone = daemon_state_clone.clone();
+                    let zone_deferred = zone_owned.clone();
+                    tokio::spawn(async move {
+                        let mut state = state_clone.write().await;
+                        Arc::make_mut(&mut state.gamesense_overlays).insert(zone_deferred.clone(), (color, expiry));
+                        tracing::debug!("GameSense overlay (deferred): {} = {:?}", zone_deferred, color);
+                    });
+                }
+            })
+            .await;
+
+        if let Err(e) = server_task.run().await {
+            tracing::error!("GameSense server error: {}", e);
+        }
+    });
+
+    info!(
+        "GameSense server starting on {}:{}",
+        config.gamesense.bind_address, config.gamesense.port
+    );
+
+    Some(server)
+}
+
+/// Put the last screen picture on the devices that carry a screen.
+///
+/// Uses only a driver's live GameSense writer, never a profile write/deploy.
+/// A separate handle keeps screen updates off the lighting animation lock.
+fn start_screen_writer(
+    config: &Config,
+    pictures_rx: tokio::sync::mpsc::UnboundedReceiver<(Option<u8>, opengg::screen::ScreenBitmap)>,
+    server: Arc<GameSenseServer>,
+) {
+    // How often the picture on the panel is written again with the figures of
+    // the moment.
+    let interval = Duration::from_secs(config.stats.screen_interval_secs.max(1));
+    // How often the statistic on the panel changes. GG holds every event of
+    // its System Monitor for five seconds before it shows the next one.
+    let switch_every = Duration::from_secs(config.stats.screen_switch_secs.max(1));
+
+    let mut pictures_rx = pictures_rx;
+    tokio::spawn(async move {
+        // The order GG shows the events of its System Monitor in: CPU, GPU, RAM
+        // and the temperature, one after the other.
+        const ORDER: [u8; 4] = [27, 28, 29, 43];
+
+        let mut index = 0usize;
+        // The statistic on the panel, and when it was put there.
+        let mut current: Option<u8> = None;
+        let mut since_switch = std::time::Instant::now();
+        // The last picture of every event, taken from the channel of the
+        // GameSense server.
+        let mut pictures: HashMap<u8, opengg::screen::ScreenBitmap> = HashMap::new();
+        let mut fallback: Option<opengg::screen::ScreenBitmap> = None;
+        // The enumeration of the HID devices takes seconds, and the picture of
+        // the screener goes out with a single frame, so the list of the devices
+        // is only built again when a write fails.
+        let mut manager: Option<DeviceManager> = None;
+        // The keyboards of the panel, opened once: opening a HID collection
+        // takes seconds, and the keyboard is held open between the writes.
+        let mut keyboards: Vec<(DeviceInfo, Box<dyn Keyboard>)> = Vec::new();
+        let mut stale = true;
+        // In the Off mode the screen was given back: nothing more is sent until the mode changes.
+        let mut released = false;
+        // An animation moves on at each step; the statistics are written again every `interval`.
+        let mut tick = interval;
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(tick) => {}
+                _ = server.display_changed() => {}
+            }
+
+            while let Ok((icon, picture)) = pictures_rx.try_recv() {
+                match icon {
+                    Some(icon) => {
+                        pictures.insert(icon, picture);
+                    }
+                    None => fallback = Some(picture),
+                }
+            }
+
+            // The order GG shows the events of its System Monitor in: CPU, GPU, RAM
+            // and the temperature, one after the other. An event that the
+            // machine does not report (no GPU, no temperature sensor) is not
+            // shown, and the others keep the period.
+            let available: Vec<u8> = ORDER.iter().copied().filter(|id| pictures.contains_key(id)).collect();
+            let mut shown: Option<u8> = None;
+            // An animation: the picture of this step, and a wake-up at the start of the next one.
+            let animation = server.animation_frame();
+            tick = animation.as_ref().map_or(interval, |(_, wait)| *wait);
+            let control = if animation.is_some() {
+                opengg::gamesense::DisplayControl::Monitor
+            } else {
+                server.display_control()
+            };
+            let standalone = matches!(control, opengg::gamesense::DisplayControl::Keyboard);
+            if !standalone {
+                released = false;
+            } else if released {
+                continue;
+            }
+            let picture = if standalone {
+                None
+            } else if let Some((frame, _)) = animation {
+                Some(frame)
+            } else if let Some(image) = control.picture() {
+                Some(image)
+            } else if let Some((icon, picture)) = control.pinned_picture(&pictures) {
+                shown = Some(icon);
+                Some(picture)
+            } else if available.is_empty() {
+                // An event without an icon of its own (a game of a third
+                // party) has no place in the order: it is shown on its own.
+                fallback.clone()
+            } else {
+                // The statistic on the panel changes every `switch_every`
+                // seconds; in between, the picture of the same statistic is
+                // written again with the figures of the moment.
+                if since_switch.elapsed() >= switch_every {
+                    since_switch = std::time::Instant::now();
+                    index += 1;
+                    current = Some(available[index % available.len()]);
+                }
+                // The statistic that is on the panel, or the first one there is
+                // when the panel is still empty.
+                let key = current.filter(|id| available.contains(id)).unwrap_or(available[0]);
+                shown = Some(key);
+                pictures.get(&key).cloned()
+            };
+            if picture.is_none() && !standalone {
+                continue;
+            }
+
+            if manager.is_none() || stale {
+                match DeviceManager::new() {
+                    Ok(fresh) => {
+                        manager = Some(fresh);
+                        // The list of the keyboards has to be built again.
+                        stale = true;
+                    }
+                    Err(_) => continue,
+                }
+            }
+            let Some(manager) = manager.as_mut() else {
+                continue;
+            };
+
+            if stale {
+                // The list of the keyboards is built again: the handles of the
+                // previous round are dropped, and the ones that answer are
+                // opened and kept open until a write fails.
+                keyboards.clear();
+                stale = false;
+                let infos: Vec<DeviceInfo> = manager.keyboards().into_iter().cloned().collect();
+                for info in infos {
+                    match manager.open_keyboard(&info) {
+                        Ok(keyboard) => keyboards.push((info, keyboard)),
+                        Err(e) => {
+                            tracing::debug!("the screen writer could not open {}: {e}", info.name);
+                            stale = true;
+                        }
+                    }
+                }
+            }
+
+            if standalone {
+                // Give the screen back once, as GG does when it lets go of the keyboard. A keyboard that is
+                // busy or fails is tried again on the next tick.
+                released = true;
+                for (info, keyboard) in keyboards.iter_mut() {
+                    if !keyboard.has_screen() {
+                        continue;
+                    }
+                    match keyboard.release_screen().await {
+                        Ok(()) => debug!("screen given back to {}", info.name),
+                        Err(e) if e.is_busy() => {
+                            released = false;
+                            stale = true;
+                        }
+                        Err(e) => warn!("could not give the screen back to {}: {e}", info.name),
+                    }
+                }
+                continue;
+            }
+            let Some(picture) = picture else {
+                continue;
+            };
+
+            for (info, keyboard) in keyboards.iter_mut() {
+                if !keyboard.has_screen() {
+                    continue;
+                }
+                // The picture of the screener goes out with the command `0x61`
+                // and takes the whole panel. The picture of a profile goes out
+                // with `0x65`, and the board paints its own status bar over the
+                // top of it, which would hide the first line of the text.
+                // Live telemetry must never fall back to rewriting/deploying a profile.
+                let written = keyboard.write_screen_gamesense(&picture).await;
+                match written {
+                    Ok(()) => {
+                        debug!("screen updated on {} (event {})", info.name, shown.unwrap_or(0));
+                        if info.product_id == opengg::devices::product_ids::APEX_PRO_2024 {
+                            server.record_display_frame(opengg::gamesense::DisplayFrame {
+                                bytes: picture.data().to_vec(),
+                                icon: shown,
+                                device: info.name.to_string(),
+                                written_at_ms: std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap_or_default()
+                                    .as_millis() as u64,
+                                max_age_ms: (interval.as_millis() as u64 * 3).max(5000),
+                            });
+                        }
+                    }
+                    // Busy: a read or write of the keyboard holds it for a moment; the next tick tries again.
+                    Err(e) if e.is_busy() => {
+                        tracing::debug!("screen update on {} waits: {e}", info.name);
+                        stale = true;
+                    }
+                    Err(e) => {
+                        warn!("screen update on {} failed: {e}", info.name);
+                        stale = true;
+                    }
+                }
+            }
+        }
+    });
+
+    info!(
+        "screen writer running every {}s, the statistic changes every {}s",
+        config.stats.screen_interval_secs.max(1),
+        config.stats.screen_switch_secs.max(1)
+    );
+}
+
+/// Publish the system statistics as GameSense events, the way GG's System
+/// Monitor engine app does.
+fn start_stats_producer(config: &Config, server: Arc<GameSenseServer>) {
+    if !config.stats.enabled {
+        info!("System stats producer disabled in config");
+        return;
     }
+
+    let interval = Duration::from_secs(config.stats.poll_interval_secs.max(1));
+
+    tokio::spawn(async move {
+        opengg::stats::gamesense::register(&server);
+
+        let collector = Arc::new(parking_lot::Mutex::new(opengg::stats::StatsCollector::new()));
+
+        loop {
+            tokio::time::sleep(interval).await;
+
+            let worker = collector.clone();
+            let stats = match tokio::task::spawn_blocking(move || worker.lock().snapshot()).await {
+                Ok(stats) => stats,
+                Err(e) => {
+                    tracing::error!("System stats collection failed: {}", e);
+                    continue;
+                }
+            };
+
+            opengg::stats::gamesense::emit(&server, &stats);
+        }
+    });
+
+    info!(
+        "System stats producer running every {}s",
+        config.stats.poll_interval_secs.max(1)
+    );
 }
 
 async fn load_default_profile(config: &Config, daemon_state: Arc<RwLock<DaemonState>>) {
@@ -488,9 +840,12 @@ async fn load_default_profile(config: &Config, daemon_state: Arc<RwLock<DaemonSt
     }
 }
 
-async fn run_animation_loop(daemon_state_anim: Arc<RwLock<DaemonState>>) {
+async fn run_animation_loop(
+    daemon_state_anim: Arc<RwLock<DaemonState>>,
+    mut rgb_requests: Option<tokio::sync::mpsc::UnboundedReceiver<Lighting>>,
+) {
     // We only need the monitor inside the animation loop
-    let mut performance_monitor = steelseries_gg::performance::PerformanceMonitor::new();
+    let mut performance_monitor = opengg::performance::PerformanceMonitor::new();
 
     // Start with base interval (50ms for compatibility, will be adapted)
     let mut interval = tokio::time::interval(Duration::from_millis(50));
@@ -499,23 +854,111 @@ async fn run_animation_loop(daemon_state_anim: Arc<RwLock<DaemonState>>) {
     // Frame timing tracking
     let mut last_frame_start = Instant::now();
     let mut frames_processed = 0u64;
+    // Whether the monitor said the last frame was a degraded one.
+    let mut degraded_before = false;
 
     // Reusable buffer for RGB data to avoid allocations every frame
     // Stores (serial, colors) for each keyboard
     let mut frame_data_buffer: Vec<(String, Vec<Color>)> = Vec::new();
+    // The frame that was painted last on every keyboard: a frame that did not
+    // change is not painted again.
+    let mut painted: HashMap<String, Vec<Color>> = HashMap::new();
+    let mut per_key = HashMap::<DeviceId, opengg::rgb::PerKeyLighting>::new();
+    let mut per_key_painted = HashMap::<DeviceId, Vec<(u8, Color)>>::new();
 
     loop {
         let frame_start = Instant::now();
         interval.tick().await;
 
+        // What the window asked for: the daemon owns the lighting while it
+        // runs, so the window tells it what to paint instead of painting over
+        // it.
+        if let Some(requests) = &mut rgb_requests {
+            while let Ok(request) = requests.try_recv() {
+                match request {
+                    Lighting::Paint {
+                        device,
+                        effect,
+                        brightness,
+                    } => {
+                        if let Some(keys) = per_key.get_mut(&device) {
+                            keys.update(effect.clone(), brightness);
+                        }
+                        painted.clear();
+                        apply_rgb_request(&daemon_state_anim, device, effect, brightness).await;
+                    }
+                    Lighting::PerKey { device, colors, reply } => {
+                        let external = daemon_state_anim.read().await.external.of_device(&device);
+                        let result = if external {
+                            Err("Another program manages the lighting".to_string())
+                        } else {
+                            let mut state = daemon_state_anim.write().await;
+                            if let Some((keyboard, controller, _)) = state
+                                .keyboards
+                                .values_mut()
+                                .find(|(_, _, info)| DeviceId::from(info) == device)
+                            {
+                                let palette = colors
+                                    .into_iter()
+                                    .map(|(hid, rgb, x)| (hid, Color::new(rgb[0], rgb[1], rgb[2]), x))
+                                    .collect();
+                                let keys = opengg::rgb::PerKeyLighting::new(
+                                    palette,
+                                    controller.effect().clone(),
+                                    (controller.brightness() * 100.0) as u8,
+                                );
+                                let frame = keys.frame();
+                                let entries: Vec<_> = frame
+                                    .iter()
+                                    .map(|(hid, color)| (opengg::devices::key_mapping::KeyAddress::new(*hid), *color))
+                                    .collect();
+                                match keyboard.set_key_colors_direct(&entries).await {
+                                    Ok(()) => {
+                                        per_key_painted.insert(device.clone(), frame);
+                                        per_key.insert(device, keys);
+                                        Ok(())
+                                    }
+                                    Err(error) => Err(error.to_string()),
+                                }
+                            } else {
+                                Err("Keyboard not found".to_string())
+                            }
+                        };
+                        let _ = reply.send(result);
+                    }
+                    Lighting::ClearPerKey { device } => {
+                        per_key.remove(&device);
+                        per_key_painted.remove(&device);
+                        painted.clear();
+                    }
+                    Lighting::External { device, external } => {
+                        // The frames that were painted are forgotten: the
+                        // lights are painted again when opengg takes them back.
+                        painted.clear();
+                        per_key_painted.remove(&device);
+                        let mut state = daemon_state_anim.write().await;
+                        state.external.set(&device, external);
+                        if external {
+                            info!(
+                                "the lights of {:04x} are left to the program that manages them",
+                                device.product_id
+                            );
+                        } else {
+                            info!("opengg paints the lights of {:04x} again", device.product_id);
+                        }
+                    }
+                }
+            }
+        }
+
         // Determine current effect complexity by examining active effects
         let current_complexity = {
             let state = daemon_state_anim.read().await;
-            let mut max_complexity = steelseries_gg::performance::EffectComplexity::Simple;
+            let mut max_complexity = opengg::performance::EffectComplexity::Simple;
 
             for (_, controller, _) in state.keyboards.values() {
                 let effect = controller.effect();
-                let effect_complexity = steelseries_gg::performance::calculate_effect_complexity(effect);
+                let effect_complexity = opengg::performance::calculate_effect_complexity(effect);
                 if effect_complexity as u8 > max_complexity as u8 {
                     max_complexity = effect_complexity;
                 }
@@ -534,7 +977,7 @@ async fn run_animation_loop(daemon_state_anim: Arc<RwLock<DaemonState>>) {
 
             // Update memory usage periodically
             if frames_processed.is_multiple_of(60) {
-                performance_monitor.update_memory_usage(steelseries_gg::performance::estimate_memory_usage());
+                performance_monitor.update_memory_usage(opengg::performance::estimate_memory_usage());
             }
 
             // Record performance metrics
@@ -548,11 +991,10 @@ async fn run_animation_loop(daemon_state_anim: Arc<RwLock<DaemonState>>) {
             }
         }
 
-        let computation_start = Instant::now();
-
         // Split the work: read operations first, then write operations
         let (processed_count, overlays, _now) = {
-            let mut state = daemon_state_anim.write().await;
+            let mut guard = daemon_state_anim.write().await;
+            let state = &mut *guard;
 
             // Clean up expired overlays while we have the lock
             let now = std::time::Instant::now();
@@ -569,7 +1011,11 @@ async fn run_animation_loop(daemon_state_anim: Arc<RwLock<DaemonState>>) {
             }
 
             let mut count = 0;
-            for (serial, (_, controller, _)) in state.keyboards.iter_mut() {
+            for (serial, (_, controller, info)) in state.keyboards.iter_mut() {
+                // Another program lights this keyboard: it is not painted.
+                if per_key.contains_key(&DeviceId::from(&*info)) || state.external.of_info(info) {
+                    continue;
+                }
                 // Safety check, though resize above ensures capacity
                 if count >= frame_data_buffer.len() {
                     break;
@@ -595,6 +1041,36 @@ async fn run_animation_loop(daemon_state_anim: Arc<RwLock<DaemonState>>) {
 
             (count, overlays, now)
         };
+
+        {
+            for (device, keys) in &per_key {
+                let frame = keys.frame();
+                if per_key_painted.get(device) == Some(&frame) {
+                    continue;
+                }
+                let mut state = daemon_state_anim.write().await;
+                // Another program lights this keyboard: its per-key frame is not painted.
+                if state.external.of_device(device) {
+                    continue;
+                }
+                if let Some((keyboard, _, info)) = state
+                    .keyboards
+                    .values_mut()
+                    .find(|(_, _, info)| DeviceId::from(info) == *device)
+                {
+                    let entries: Vec<_> = frame
+                        .iter()
+                        .map(|(hid, color)| (opengg::devices::key_mapping::KeyAddress::new(*hid), *color))
+                        .collect();
+                    match keyboard.set_key_colors_direct(&entries).await {
+                        Ok(()) => {
+                            per_key_painted.insert(device.clone(), frame);
+                        }
+                        Err(error) => tracing::warn!("Per-key animation failed for {}: {error}", info.name),
+                    }
+                }
+            }
+        }
 
         // Process RGB updates for each keyboard without holding the lock
         for (serial, colors) in frame_data_buffer.iter_mut().take(processed_count) {
@@ -628,8 +1104,24 @@ async fn run_animation_loop(daemon_state_anim: Arc<RwLock<DaemonState>>) {
             };
 
             if let Some((owned_serial, (mut keyboard, controller, other))) = keyboard_entry {
-                if let Err(e) = keyboard.set_zone_colors(colors).await {
-                    tracing::warn!("Failed to update keyboard {}: {}", serial, e);
+                // A frame that is the same as the one before it is not painted
+                // again: a still effect would write the same colour thirty
+                // times a second, and it would take the lights away from a
+                // program that manages them (OpenRGB).
+                if painted.get(&owned_serial) != Some(colors) {
+                    tracing::debug!("the daemon paints {owned_serial}: {colors:?}");
+                    match keyboard.set_zone_colors(colors).await {
+                        Ok(()) => {
+                            painted.insert(owned_serial.clone(), colors.clone());
+                        }
+                        // Busy: a read or write of the keyboard holds it for a moment. The frame is not
+                        // marked painted, so the next frame paints it.
+                        Err(e) if e.is_busy() => tracing::debug!("keyboard {serial} busy, painted later: {e}"),
+                        Err(e) => {
+                            tracing::warn!("Failed to update keyboard {}: {}", serial, e);
+                            painted.insert(owned_serial.clone(), colors.clone());
+                        }
+                    }
                 }
 
                 // Reinsert the keyboard entry after the async operation completes
@@ -637,10 +1129,6 @@ async fn run_animation_loop(daemon_state_anim: Arc<RwLock<DaemonState>>) {
                 state.keyboards.insert(owned_serial, (keyboard, controller, other));
             }
         }
-
-        // Record actual computation time
-        let computation_time = computation_start.elapsed();
-        performance_monitor.record_frame_timing(frame_start.elapsed(), computation_time);
 
         // Calculate optimal timing for next iteration
         let optimal_interval = performance_monitor.calculate_optimal_timing();
@@ -662,21 +1150,60 @@ async fn run_animation_loop(daemon_state_anim: Arc<RwLock<DaemonState>>) {
             );
         }
 
-        // Performance degradation detection and recovery
-        if performance_monitor.is_performance_degraded() {
-            tracing::warn!(
-                "RGB performance degraded, applying recovery measures: {}",
-                performance_monitor.performance_summary()
-            );
-
+        // Performance degradation detection and recovery.  The state is
+        // remembered: the warning is for the start of the degradation, not for
+        // every frame of it, and the interval is only rebuilt when the
+        // degradation starts or ends.
+        let degraded = performance_monitor.is_performance_degraded();
+        if degraded != degraded_before {
+            degraded_before = degraded;
+            if degraded {
+                tracing::warn!(
+                    "RGB performance degraded, applying recovery measures: {}",
+                    performance_monitor.performance_summary()
+                );
+            } else {
+                tracing::info!("RGB performance is back to normal");
+            }
+        }
+        if degraded {
             // Temporary graceful degradation - increase interval by 50%
             let degraded_interval = optimal_interval.mul_f32(1.5);
-            interval = tokio::time::interval(degraded_interval);
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            if degraded_interval != interval.period() {
+                interval = tokio::time::interval(degraded_interval);
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            }
         }
 
         last_frame_start = frame_start;
         frames_processed += 1;
+    }
+}
+
+/// Paint what the window asked for on a keyboard.
+///
+/// The next daemon frame paints the requested effect at its requested brightness.
+async fn apply_rgb_request(state: &Arc<RwLock<DaemonState>>, device: DeviceId, effect: Effect, brightness: u8) {
+    let mut state = state.write().await;
+    if state.external.of_device(&device) {
+        return;
+    }
+    let mut painted = false;
+    for (_, controller, info) in state.keyboards.values_mut() {
+        if DeviceId::from(&*info) != device {
+            continue;
+        }
+        if controller.effect() != &effect {
+            controller.set_effect(effect.clone());
+        }
+        controller.set_brightness(brightness as f32 / 100.0);
+        painted = true;
+    }
+    if painted {
+        // The state store keeps what the window asked for: the daemon writes
+        // it back when it stops.
+        let _ = state.state_store.update_keyboard_effect(device.clone(), effect.clone());
+        let _ = state.state_store.update_keyboard_brightness(device.clone(), brightness);
     }
 }
 

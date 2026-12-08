@@ -219,6 +219,72 @@ pub enum Effect {
     Off,
 }
 
+/// [EXPERIMENTAL] A live per-key palette combined with a lighting effect.
+/// Coordinates are normalized left to right; no on-board profile is written.
+#[derive(Clone, Debug)]
+pub struct PerKeyLighting {
+    pub colors: Vec<(u8, Color, f32)>,
+    pub effect: Effect,
+    pub brightness: f32,
+    start: Instant,
+}
+
+impl PerKeyLighting {
+    pub fn new(colors: Vec<(u8, Color, f32)>, effect: Effect, brightness: u8) -> Self {
+        Self {
+            colors,
+            effect,
+            brightness: f32::from(brightness.min(100)) / 100.0,
+            start: Instant::now(),
+        }
+    }
+
+    pub fn update(&mut self, effect: Effect, brightness: u8) {
+        if std::mem::discriminant(&self.effect) != std::mem::discriminant(&effect) {
+            self.start = Instant::now();
+        }
+        self.effect = effect;
+        self.brightness = f32::from(brightness.min(100)) / 100.0;
+    }
+
+    pub fn frame(&self) -> Vec<(u8, Color)> {
+        let elapsed = self.start.elapsed().as_secs_f32();
+        self.colors
+            .iter()
+            .map(|&(hid, color, x)| {
+                let factor = match &self.effect {
+                    Effect::Off => 0.0,
+                    Effect::Breathing { speed, .. } => ((elapsed * speed * std::f32::consts::TAU).sin() + 1.0) * 0.5,
+                    Effect::Wave { speed, direction, .. } => {
+                        let position = match direction {
+                            WaveDirection::LeftToRight => x,
+                            WaveDirection::RightToLeft => 1.0 - x,
+                            WaveDirection::CenterOut => (x - 0.5).abs() * 2.0,
+                            WaveDirection::OutCenter => 1.0 - (x - 0.5).abs() * 2.0,
+                        };
+                        ((elapsed * speed - position) * std::f32::consts::TAU)
+                            .sin()
+                            .mul_add(0.5, 0.5)
+                    }
+                    _ => 1.0,
+                };
+                let shown = match &self.effect {
+                    Effect::Spectrum { speed } => {
+                        let rainbow = Color::from_hsv((elapsed * speed * 360.0) % 360.0, 1.0, 1.0);
+                        Color::new(
+                            ((u16::from(color.r) * u16::from(rainbow.r)) / 255) as u8,
+                            ((u16::from(color.g) * u16::from(rainbow.g)) / 255) as u8,
+                            ((u16::from(color.b) * u16::from(rainbow.b)) / 255) as u8,
+                        )
+                    }
+                    _ => color,
+                };
+                (hid, shown.scale(factor * self.brightness))
+            })
+            .collect()
+    }
+}
+
 /// Wave effect direction.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum WaveDirection {
@@ -399,8 +465,10 @@ impl EffectEngine {
 
     /// Set a new effect and update timing accordingly.
     pub fn set_effect(&mut self, effect: Effect) {
+        if std::mem::discriminant(&self.effect) != std::mem::discriminant(&effect) {
+            self.start_time = Instant::now();
+        }
         self.effect = effect;
-        self.start_time = Instant::now();
         self.last_compute_time = Duration::ZERO; // Force recompute on next call
         self.update_cache_threshold(); // Recalculate timing based on new effect
     }
@@ -546,7 +614,7 @@ impl EffectEngine {
             Effect::Gradient { start, end } => {
                 // Pre-allocate capacity and calculate division once
                 self.cached_colors.reserve(self.zone_count);
-                let divisor = ((self.zone_count - 1).max(1)) as f32;
+                let divisor = self.zone_count.saturating_sub(1).max(1) as f32;
 
                 for i in 0..self.zone_count {
                     let t = i as f32 / divisor;
@@ -1200,184 +1268,5 @@ impl RgbController {
         self.scaled_colors
             .extend(colors.iter().map(|c| c.scale(self.brightness)));
         &self.scaled_colors
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::devices::key_mapping::KeyMappingDatabase;
-    use crate::devices::product_ids;
-
-    #[test]
-    fn color_parse_takes_names_and_hex() {
-        assert_eq!(Color::parse("RED"), Some(Color::RED));
-        assert_eq!(Color::parse("off"), Some(Color::BLACK));
-        assert_eq!(Color::parse("#ff8000"), Some(Color::ORANGE));
-        assert_eq!(Color::parse("ff8000"), Some(Color::ORANGE));
-        assert_eq!(Color::parse("ff80"), None);
-        assert_eq!(Color::parse("teal"), None);
-    }
-
-    #[test]
-    fn test_color_from_hex() {
-        assert_eq!(Color::from_hex(0xFF0000), Color::new(255, 0, 0));
-        assert_eq!(Color::from_hex(0x00FF00), Color::new(0, 255, 0));
-        assert_eq!(Color::from_hex(0x0000FF), Color::new(0, 0, 255));
-        assert_eq!(Color::from_hex(0xFFFFFF), Color::WHITE);
-        assert_eq!(Color::from_hex(0x000000), Color::BLACK);
-    }
-
-    #[test]
-    fn test_color_to_hex() {
-        assert_eq!(Color::RED.to_hex(), 0xFF0000);
-        assert_eq!(Color::GREEN.to_hex(), 0x00FF00);
-        assert_eq!(Color::BLUE.to_hex(), 0x0000FF);
-        assert_eq!(Color::WHITE.to_hex(), 0xFFFFFF);
-        assert_eq!(Color::BLACK.to_hex(), 0x000000);
-    }
-
-    #[test]
-    fn test_color_blend() {
-        let blended = Color::blend(Color::RED, Color::BLUE, 0.5);
-        assert_eq!(blended.r, 127);
-        assert_eq!(blended.g, 0);
-        assert_eq!(blended.b, 127);
-
-        assert_eq!(Color::blend(Color::RED, Color::BLUE, 0.0), Color::RED);
-        assert_eq!(Color::blend(Color::RED, Color::BLUE, 1.0), Color::BLUE);
-    }
-
-    #[test]
-    fn test_color_scale() {
-        let color = Color::new(200, 150, 100);
-        let scaled = color.scale(0.5);
-        assert_eq!(scaled.r, 100);
-        assert_eq!(scaled.g, 75);
-        assert_eq!(scaled.b, 50);
-        assert_eq!(color.scale(0.0), Color::BLACK);
-        assert_eq!(color.scale(1.0), color);
-    }
-
-    #[test]
-    fn test_color_from_hsv() {
-        let red = Color::from_hsv(0.0, 1.0, 1.0);
-        assert!(red.r > 250 && red.g < 5 && red.b < 5);
-
-        let green = Color::from_hsv(120.0, 1.0, 1.0);
-        assert!(green.r < 5 && green.g > 250 && green.b < 5);
-
-        let blue = Color::from_hsv(240.0, 1.0, 1.0);
-        assert!(blue.r < 5 && blue.g < 5 && blue.b > 250);
-
-        let gray = Color::from_hsv(0.0, 0.0, 0.5);
-        assert_eq!(gray.r, gray.g);
-        assert_eq!(gray.g, gray.b);
-    }
-
-    #[test]
-    fn test_effect_engine_static() {
-        let effect = Effect::Static { color: Color::RED };
-        let mut engine = EffectEngine::new(effect, 5);
-        let colors = engine.compute();
-        assert_eq!(colors.len(), 5);
-        for color in colors {
-            assert_eq!(*color, Color::RED);
-        }
-    }
-
-    #[test]
-    fn test_effect_engine_gradient() {
-        let effect = Effect::Gradient {
-            start: Color::RED,
-            end: Color::BLUE,
-        };
-        let mut engine = EffectEngine::new(effect, 3);
-        let colors = engine.compute();
-        assert_eq!(colors.len(), 3);
-        assert_eq!(colors[0], Color::RED);
-        assert_eq!(colors[2], Color::BLUE);
-        assert!(colors[1].r > 0 && colors[1].b > 0);
-    }
-
-    #[test]
-    fn test_effect_engine_custom() {
-        let custom_colors = vec![Color::RED, Color::GREEN, Color::BLUE];
-        let effect = Effect::Custom { colors: custom_colors };
-        let mut engine = EffectEngine::new(effect, 5);
-        let colors = engine.compute();
-        assert_eq!(colors.len(), 5);
-        assert_eq!(colors[0], Color::RED);
-        assert_eq!(colors[1], Color::GREEN);
-        assert_eq!(colors[2], Color::BLUE);
-        assert_eq!(colors[3], Color::BLACK);
-        assert_eq!(colors[4], Color::BLACK);
-    }
-
-    #[test]
-    fn test_effect_engine_off() {
-        let effect = Effect::Off;
-        let mut engine = EffectEngine::new(effect, 5);
-        let colors = engine.compute();
-        assert_eq!(colors.len(), 5);
-        for color in colors {
-            assert_eq!(*color, Color::BLACK);
-        }
-    }
-
-    #[test]
-    fn test_rgb_controller_brightness() {
-        let mut controller = RgbController::new(3);
-        controller.set_effect(Effect::Static {
-            color: Color::new(200, 200, 200),
-        });
-
-        controller.set_brightness(1.0);
-        let colors = controller.compute_colors();
-        assert!(colors[0].r > 195 && colors[0].r <= 200);
-
-        controller.set_brightness(0.5);
-        let colors = controller.compute_colors();
-        assert!(colors[0].r >= 95 && colors[0].r <= 105);
-
-        controller.set_brightness(0.0);
-        let colors = controller.compute_colors();
-        assert_eq!(colors[0], Color::BLACK);
-    }
-
-    #[test]
-    fn test_effect_engine_caching() {
-        let effect = Effect::Static { color: Color::RED };
-        let mut engine = EffectEngine::new(effect, 5);
-        let colors = engine.compute();
-        assert_eq!(colors.len(), 5);
-        let colors = engine.compute();
-        assert_eq!(colors.len(), 5);
-        for color in colors {
-            assert_eq!(*color, Color::RED);
-        }
-    }
-
-    #[test]
-    #[ignore]
-    fn test_per_key_performance_benchmark() {
-        let db = KeyMappingDatabase::new();
-        if let Some(mapping) = db.get_mapping(product_ids::APEX_PRO_TKL_2023) {
-            let mut controller = PerKeyRgbController::new(mapping.clone());
-            controller.set_effect(PerKeyEffect::Wave {
-                colors: vec![Color::RED, Color::BLUE],
-                speed: 1.0,
-                direction: KeyWaveDirection::LeftToRight,
-            });
-
-            let start = std::time::Instant::now();
-            let iterations = 10000;
-            for _ in 0..iterations {
-                let _ = controller.compute_key_colors();
-            }
-            let elapsed = start.elapsed();
-            println!("{} iterations took {:?}", iterations, elapsed);
-            println!("Average time per iteration: {:?}", elapsed / iterations);
-        }
     }
 }

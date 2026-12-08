@@ -1,9 +1,9 @@
 //! Apex keyboard specific implementations.
 
-use super::{GenericKeyboard, Keyboard};
 use crate::Result;
 use crate::devices::hid_reports::Apex8ZoneBrightnessCommand;
 use crate::devices::key_mapping::{KeyAddress, KeyId, KeyMapping};
+use crate::devices::keyboards::{GenericKeyboard, Keyboard};
 use crate::devices::zone_mapping::{ZoneEffect, ZoneMapping};
 use crate::devices::{Device, DeviceInfo, DeviceType};
 use crate::rgb::{Color, PerKeyEffect};

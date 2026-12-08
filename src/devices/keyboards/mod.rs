@@ -1,27 +1,38 @@
 //! Keyboard device support (Apex series).
 
-pub mod apex;
+// The product lines, one module per generation where there are several, and the on-board protocols they speak.
+pub mod apex_3;
 pub mod apex_7;
-pub mod apex_7_profile;
-pub mod apex_m750;
-pub mod apex_pro_tkl_2023;
-pub mod apex_pro_tkl_2023_profile;
+pub mod apex_m;
+pub mod apex_pro;
+pub mod protocol;
+
+// Shared by every keyboard that has on-board profiles.
+pub mod backup;
+pub mod io_gate;
+pub mod macros;
+pub mod mappings;
 pub mod onboard;
 
 use super::diagnostics::{HidOperation, with_global_diagnostics};
 use super::hid_reports::{
-    ApplyCommand, BrightnessCommand, HidDeviceType, HidReportBuilder, PerKeyRgbBuilder, PerKeyRgbCommand,
-    RgbZoneCommand,
+    ApplyCommand, BrightnessCommand, CommandCode, HidDeviceType, HidReportBuilder, MappingEntry, MappingLayer,
+    MappingProtocol, MappingReadAnswer, MappingReadCommand, MappingWriteCommand, MetaMaskCommand, PerKeyRgbBuilder,
+    PerKeyRgbCommand, ProfileChunkCommand, ProfileEraseCommand, ProfileSlotCommand, RgbZoneCommand,
 };
 use super::key_mapping::{KeyAddress, KeyId, KeyMapping, KeyMappingDatabase};
 use super::zone_mapping::{ZoneEffect, ZoneFallback, ZoneMapping as ZoneMap};
-use super::{Device, DeviceInfo, DeviceType, write_padded_report, zone_count_for_product_id};
+use super::{Device, DeviceInfo, DeviceType, product_ids, write_padded_report, zone_count_for_product_id};
 use crate::rgb::{Color, PerKeyEffect, PerKeyRgbController};
 use crate::{Error, Result};
 use async_trait::async_trait;
 use hidapi::HidDevice;
 use parking_lot::Mutex;
 use std::sync::Arc;
+
+/// The time GG waits between two commands of a profile write
+/// (`time-between-commands-onboard-override` in GG's device specification).
+const TIME_BETWEEN_COMMANDS: std::time::Duration = std::time::Duration::from_millis(13);
 
 /// Trait for keyboard-specific functionality.
 #[async_trait]
@@ -41,6 +52,11 @@ pub trait Keyboard: Device {
     /// Get the number of RGB zones.
     fn zone_count(&self) -> usize {
         0
+    }
+
+    /// Number of independently controllable zones in the lighting writer.
+    fn lighting_zone_count(&self) -> usize {
+        self.zone_count()
     }
 
     /// Set keyboard brightness (0-100).
@@ -98,6 +114,58 @@ pub trait Keyboard: Device {
     /// Set a region of keys to the same color using HID codes.
     async fn set_key_region(&mut self, _start_hid: u8, _count: u8, _color: Color) -> Result<()> {
         Ok(())
+    }
+
+    // === Screen (OLED) ===
+
+    /// Whether the keyboard carries a screen that can be written.
+    fn has_screen(&self) -> bool {
+        false
+    }
+
+    /// The byte order the screen of this keyboard takes.
+    ///
+    /// The legacy platform (the Apex 7) stores the picture row by row, the
+    /// 2022/2024 one column by column.
+    fn screen_layout(&self) -> crate::screen::BitmapLayout {
+        crate::screen::BitmapLayout::Horizontal
+    }
+
+    /// Send one command byte to the keyboard, for the development tools.
+    async fn write_raw_command(&mut self, _code: u8) -> Result<()> {
+        Err(Error::DeviceCommunication(
+            "this keyboard does not take raw commands".to_string(),
+        ))
+    }
+
+    /// Draw a picture on the keyboard's screen.
+    ///
+    /// The picture is the 128x40 monochrome bitmap of [`crate::screen::ScreenBitmap`]. The slot names
+    /// the on-board profile the picture belongs to: the screens of the Apex keyboards live inside their
+    /// profile, so the picture goes into a slot that is written back and deployed.
+    async fn write_screen(&mut self, _bitmap: &crate::screen::ScreenBitmap, _slot: u8) -> Result<()> {
+        Err(Error::DeviceCommunication(
+            "this keyboard has no screen that can be written".to_string(),
+        ))
+    }
+
+    /// Draw a picture on the keyboard's screen the way GG's screener does.
+    ///
+    /// This is the GameSense path: the frame is `00 61 <640 bytes>` and the board takes the whole
+    /// panel for it. The picture of the profile ([`Keyboard::write_screen`]) goes out with
+    /// `00 65` instead, and the board paints its own status bar over the top of it.
+    async fn write_screen_gamesense(&mut self, _bitmap: &crate::screen::ScreenBitmap) -> Result<()> {
+        Err(Error::DeviceCommunication(
+            "this keyboard has no GameSense screen write".to_string(),
+        ))
+    }
+
+    /// Give the screen back to the keyboard: it shows its own picture again (profile name, status bar,
+    /// the config's image) instead of the last GameSense frame. GG's `disable_gamesense_oled`.
+    async fn release_screen(&mut self) -> Result<()> {
+        Err(Error::DeviceCommunication(
+            "giving the screen back is not known for this keyboard".to_string(),
+        ))
     }
 
     // === Zone-based RGB Fallback ===
@@ -225,6 +293,13 @@ pub trait Keyboard: Device {
         None
     }
 
+    /// Hold through all reads/writes/read-back of one operation, not just individual packets.
+    fn begin_onboard_transaction(&self) -> Result<io_gate::DeviceIoGuard<'_>> {
+        Err(Error::DeviceCommunication(
+            "exclusive on-board transactions are not supported".to_string(),
+        ))
+    }
+
     /// Whether this keyboard answers the on-board profile protocol: whether [`Self::onboard_codec`] answers.
     fn supports_onboard_profile(&self) -> bool {
         self.onboard_codec().is_some()
@@ -235,6 +310,58 @@ pub trait Keyboard: Device {
     async fn read_onboard_profile(&self, _profile: u8) -> Result<crate::devices::keyboards::onboard::ProfileImage> {
         Err(Error::DeviceCommunication(
             "on-board profile read is not supported by this keyboard".to_string(),
+        ))
+    }
+
+    /// The layout and region the keyboard holds (`f4`, read-only), inside the caller's on-board transaction.
+    /// `None` when the keyboard answers nothing that reads as a layout; an error for keyboards without it.
+    fn board_layout(&self) -> Result<Option<apex_pro::gen3::editor::BoardLayout>> {
+        Err(Error::DeviceCommunication(
+            "the layout query is not supported by this keyboard".to_string(),
+        ))
+    }
+
+    /// Read `pulls` resource-buffer windows of one on-board profile slot (0-based). The default (12)
+    /// covers the legacy payload; a backup asks for the whole region (40) and for schema `0x000F`,
+    /// whose checksum sits past the twelfth window. Read-only, like [`Self::read_onboard_profile`].
+    async fn read_onboard_profile_region(
+        &self,
+        _profile: u8,
+        _pulls: usize,
+    ) -> Result<crate::devices::keyboards::onboard::ProfileImage> {
+        Err(Error::DeviceCommunication(
+            "on-board profile region read is not supported by this keyboard".to_string(),
+        ))
+    }
+
+    /// Restore one verified backup image into one slot **without deploying it**. This is the separate,
+    /// restricted write path of the GUI restore: it accepts only the observed Apex Pro 2024 schema
+    /// `0x000F` full region, and the caller must have verified the image against a manifest SHA-256.
+    async fn restore_onboard_profile_region(
+        &self,
+        _profile: u8,
+        _region: &[u8],
+    ) -> Result<crate::devices::keyboards::onboard::WriteStats> {
+        Err(Error::DeviceCommunication(
+            "on-board profile restore is not supported by this keyboard".to_string(),
+        ))
+    }
+
+    /// [EXPERIMENTAL] Send a checked Apex Pro 2024 canary into its slot without deploying it (see
+    /// [`apex_pro::gen3::editor`]). Only the Apex Pro 2024 answers.
+    async fn canary_write_onboard(
+        &self,
+        _plan: &apex_pro::gen3::editor::CanaryPlan,
+    ) -> Result<crate::devices::keyboards::onboard::WriteStats> {
+        Err(Error::DeviceCommunication(
+            "the on-board canary is not supported by this keyboard".to_string(),
+        ))
+    }
+
+    /// [EXPERIMENTAL] Deploy a slot a canary journal allows (see [`apex_pro::gen3::editor::deploy_proof`]).
+    async fn canary_deploy_onboard(&self, _proof: &apex_pro::gen3::editor::DeployProof) -> Result<()> {
+        Err(Error::DeviceCommunication(
+            "the on-board canary is not supported by this keyboard".to_string(),
         ))
     }
 
@@ -260,12 +387,119 @@ pub trait Keyboard: Device {
             "on-board profile deploy is not supported by this keyboard".to_string(),
         ))
     }
+
+    /// Write the live key bindings of one layer to the keyboard.
+    ///
+    /// The bindings live on the device until it is reset: they are what the session works with, and they
+    /// do not touch the on-board profile. GG writes a layer in as many frames as it takes
+    /// (`base_apex_legacy`, `base_apex_2022_wired`), each frame naming the keys it carries.
+    ///
+    /// The entries are the ones of the whole table of the keyboard, in the order the frames carry them:
+    /// the HID codes ascending. Use
+    /// [`mappings::live_entries`](crate::devices::keyboards::mappings::live_entries) to build them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the key table of the keyboard is unknown, or when the device refuses a
+    /// frame. Nothing is sent before the table of the keyboard is known.
+    async fn write_live_mappings(&self, _bindings: &mappings::LiveBindings) -> Result<()> {
+        Err(Error::DeviceCommunication(
+            "live key bindings are not supported by this keyboard".to_string(),
+        ))
+    }
+
+    /// Read the live key bindings of a layer from the keyboard.
+    ///
+    /// The request is GG's own frame: `00 E3 <layer> <count> [hid 00 00 00 00]` on the legacy Apex
+    /// family, `00 B6` on the 2022+ one. Where the answer comes from is not established: the legacy
+    /// family gives it a one-byte header, which suggests it arrives on the interrupt endpoint behind
+    /// its report number, while the 2022+ family declares it as the answer of the feature report
+    /// itself. Both are tried, and what arrives is reported.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the key table of the keyboard is unknown, or when no answer arrives.
+    fn read_live_mappings(&self, _layer: MappingLayer) -> Result<Vec<MappingEntry>> {
+        Err(Error::DeviceCommunication(
+            "live key bindings cannot be read from this keyboard".to_string(),
+        ))
+    }
+
+    /// The raw answers of a live mapping read, as the keyboard sent them.
+    ///
+    /// A probe: where the answer of a read comes from is not established, so this returns what
+    /// arrived, labelled with the transport it arrived on. Each answer is the bytes of the transport
+    /// behind the report number.
+    fn probe_live_mappings(&self, _layer: MappingLayer) -> Result<Vec<(String, Vec<u8>)>> {
+        Err(Error::DeviceCommunication(
+            "this keyboard cannot be probed for its key bindings".to_string(),
+        ))
+    }
+
+    /// Push the on-board profile of the 2022+ family, the way GG does.
+    ///
+    /// GG holds the configuration of a profile and pushes the whole blob whenever a setting changes; the
+    /// keyboard is never read back. This is that push: the slot is erased, the chunks go in, the profile is
+    /// validated and the slot is deployed ase_apex_2022_wired).
+    ///
+    /// The blob is what the application holds, and it replaces everything the keyboard stored: a profile
+    /// built from a configuration older than the one the keyboard runs takes the older settings with it.
+    /// That is the trade GG makes as well.
+    async fn push_profile(&self, _slot: u8, _blob: &[u8]) -> Result<()> {
+        Err(Error::DeviceCommunication(
+            "the on-board profile of this keyboard cannot be written".to_string(),
+        ))
+    }
+
+    /// The raw answers of a read of the on-board profile, as the keyboard sent them.
+    ///
+    /// A probe: the 2022+ family pulls its profile with `00 83 01 <file> <size> <offset>` and this
+    /// returns whatever came back, labelled with the transport it came on. The legacy family reads its
+    /// profile with [`Self::read_onboard_profile`], which is a different protocol.
+    fn probe_onboard_profile(&self, _slot: u8) -> Result<Vec<(String, Vec<u8>)>> {
+        Err(Error::DeviceCommunication(
+            "this keyboard cannot be probed for its on-board profile".to_string(),
+        ))
+    }
+
+    /// Read the on-board profile of the 2022+ family and hand it back as the bytes of the blob.
+    ///
+    /// The request is GG's own: `00 83 01 <file> <size u16> <offset u32>`, one frame per chunk of 500
+    /// bytes (`base_apex_2022_wired`, `flashfs-read-payload`). The answer carries the chunk behind a
+    /// three-byte header (`read-chunks-byte-specifiers` gives the start index), so the payload of the
+    /// answer starts at its byte three.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the keyboard does not answer, or when the answer does not hold the schema
+    /// word the profile starts with.
+    async fn read_profile_blob(&self, _slot: u8) -> Result<Vec<u8>> {
+        Err(Error::DeviceCommunication(
+            "the on-board profile of this keyboard cannot be read".to_string(),
+        ))
+    }
+
+    /// Write the on-board profile of the 2022+ family.
+    ///
+    /// The frames are GG's own: the slot is erased, the chunks go in, the profile is validated and the
+    /// slot is deployed (`base_apex_2022_wired`).
+    ///
+    /// **The keyboard has to give the profile back first.** The project never writes a profile that was
+    /// not read from the board: a blob built from anything else replaces every other setting of the
+    /// keyboard. So `base` is the blob the board gave back and `blob` the one to write; the board is read
+    /// again and the write is refused when it does not give `base` back any more.
+    async fn patch_profile(&self, _slot: u8, _base: &[u8], _blob: &[u8]) -> Result<()> {
+        Err(Error::DeviceCommunication(
+            "the on-board profile of this keyboard cannot be written".to_string(),
+        ))
+    }
 }
 
 /// Generic SteelSeries keyboard implementation.
 pub struct GenericKeyboard {
     info: DeviceInfo,
     device: Option<Arc<Mutex<HidDevice>>>,
+    io_gate: Arc<io_gate::DeviceIoGate>,
     zone_count: usize,
     report_builder: HidReportBuilder,
     key_mapping: Option<KeyMapping>,
@@ -286,7 +520,9 @@ impl GenericKeyboard {
         if key_mapping.is_some() {
             tracing::debug!("Loaded key mapping for product ID 0x{:04x}", info.product_id);
         } else {
-            tracing::warn!(
+            // Not every model carries a key mapping: the per-key path is
+            // closed for it, and that is a note, not a problem.
+            tracing::debug!(
                 "No key mapping available for product ID 0x{:04x} - per-key RGB disabled",
                 info.product_id
             );
@@ -298,7 +534,7 @@ impl GenericKeyboard {
         if zone_mapping.is_some() {
             tracing::debug!("Loaded zone mapping for product ID 0x{:04x}", info.product_id);
         } else {
-            tracing::warn!(
+            tracing::debug!(
                 "No zone mapping available for product ID 0x{:04x} - using basic zone fallback",
                 info.product_id
             );
@@ -313,6 +549,7 @@ impl GenericKeyboard {
         });
 
         Self {
+            io_gate: Arc::new(io_gate::DeviceIoGate::for_device(info.vendor_id, info.product_id)),
             info,
             device: Some(Arc::new(Mutex::new(device))),
             zone_count,
@@ -337,6 +574,7 @@ impl GenericKeyboard {
             .map(|mapping| PerKeyRgbController::new_with_performance(mapping.clone()));
 
         Self {
+            io_gate: Arc::new(io_gate::DeviceIoGate::for_device(info.vendor_id, info.product_id)),
             info,
             device: None,
             zone_count,
@@ -359,6 +597,8 @@ impl GenericKeyboard {
 
     /// Send a HID report to the keyboard synchronously (blocking).
     fn send_report(&mut self, data: &[u8]) -> Result<()> {
+        self.connected_device()?;
+        let _lease = self.io_gate.acquire()?;
         use tracing::debug;
 
         with_global_diagnostics(|diag| {
@@ -415,8 +655,10 @@ impl GenericKeyboard {
         let device = self.connected_device()?.clone();
 
         let data = data.to_vec();
+        let gate = self.io_gate.clone();
 
         let result = tokio::task::spawn_blocking(move || {
+            let _lease = gate.acquire()?;
             let device = device.lock();
 
             if let Some(result) = with_global_diagnostics(|diag| {
@@ -455,6 +697,8 @@ impl GenericKeyboard {
     /// to be opened as a device of its own.
     #[cfg(unix)]
     pub fn send_feature(&self, data: &[u8], report_len: usize) -> Result<()> {
+        self.connected_device()?;
+        let _lease = self.io_gate.acquire()?;
         let device = self.connected_device()?;
         let report = {
             let mut report = vec![0u8; report_len.max(1)];
@@ -470,6 +714,8 @@ impl GenericKeyboard {
 
     #[cfg(not(unix))]
     pub fn send_feature(&self, data: &[u8], _report_len: usize) -> Result<()> {
+        self.connected_device()?;
+        let _lease = self.io_gate.acquire()?;
         let device = self.connected_device()?.lock();
 
         device
@@ -499,6 +745,8 @@ impl GenericKeyboard {
 
     /// Send one output report on this keyboard's collection (`SET_REPORT wValue 0x0200`).
     pub(crate) fn write_profile_packet(&self, data: &[u8]) -> Result<()> {
+        self.connected_device()?;
+        let _lease = self.io_gate.acquire()?;
         let device = self.connected_device()?.lock();
         let written = device
             .write(data)
@@ -514,6 +762,8 @@ impl GenericKeyboard {
 
     /// Read one feature report from this keyboard's collection (`GET_REPORT wValue 0x0300`).
     pub(crate) fn read_profile_feature_packet(&self, report_id: u8, len: usize) -> Result<Vec<u8>> {
+        self.connected_device()?;
+        let _lease = self.io_gate.acquire()?;
         if len < 2 {
             return Err(Error::DeviceCommunication(format!(
                 "feature report size {len} cannot hold a report ID byte and any data"
@@ -531,6 +781,8 @@ impl GenericKeyboard {
     /// Read one interrupt-endpoint input report from this keyboard's collection, waiting up to
     /// `timeout_ms`.
     pub(crate) fn read_profile_input_packet(&self, len: usize, timeout_ms: u64) -> Result<Option<Vec<u8>>> {
+        self.connected_device()?;
+        let _lease = self.io_gate.acquire()?;
         let mut report = vec![0u8; len.max(1)];
         let poll_ms = i32::try_from(timeout_ms).unwrap_or(i32::MAX);
         let received = {
@@ -586,6 +838,8 @@ impl Device for GenericKeyboard {
     }
 
     fn receive_raw(&mut self, buf: &mut [u8]) -> Result<usize> {
+        self.connected_device()?;
+        let _lease = self.io_gate.acquire()?;
         let device = self.connected_device()?.lock();
 
         if let Some(result) = with_global_diagnostics(|diag| {
@@ -603,6 +857,83 @@ impl Device for GenericKeyboard {
 }
 
 impl GenericKeyboard {
+    /// Keep the unqualified live keybind path closed before constructing or sending any frames.
+    pub(crate) fn ensure_live_mapping_write_allowed(product_id: u16) -> Result<()> {
+        if product_id == product_ids::APEX_PRO_2024 {
+            return Err(Error::Profile(
+                "Apex Pro 2024 live keybind writes are disabled pending hardware qualification".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Write the live key bindings of one layer, in the frames the family of the keyboard sends them in.
+    fn write_layer(&self, family: &mappings::Family, layer: MappingLayer, entries: &[MappingEntry]) -> Result<()> {
+        let protocol = family.protocol();
+        let report_len = family.feature_report_size();
+        // The layer of the second actuation point is carried by the analog keys only.
+        let wanted = if layer == MappingLayer::SecondActuation {
+            family.analog_hids().len()
+        } else {
+            family.live_hids().len()
+        };
+        if entries.len() != wanted {
+            return Err(Error::InvalidConfig(format!(
+                "the live table of a 0x{:04x} keyboard holds {wanted} entries, {} given",
+                self.info.product_id,
+                entries.len()
+            )));
+        }
+        for frame in mappings::frames(protocol, report_len, entries) {
+            let command = MappingWriteCommand {
+                protocol,
+                report_len,
+                layer,
+                entries: frame,
+            };
+            let mut buffer = vec![0u8; report_len];
+            let size = self.report_builder.build_report(command, &mut buffer)?;
+            self.send_feature(&buffer, size)?;
+        }
+        Ok(())
+    }
+
+    /// The binding family of the keyboard, when this crate knows its key table.
+    /// The chunks of a profile go into the file of its slot, one feature report per 500 bytes.
+    ///
+    /// GG tells the keyboard how long it has to wait between two commands
+    /// (`time-between-commands-onboard-override`, 13 ms) through its own configuration channel. That
+    /// channel belongs to GG's engine and is not part of the HID traffic, so the same time is waited
+    /// between the frames here.
+    async fn write_profile_chunks(&self, file_id: u8, blob: &[u8]) -> Result<()> {
+        use crate::devices::keyboards::apex_pro::tkl_2023::profile::{PROFILE_CHUNK_SIZE, PROFILE_CHUNKS};
+        let family = self.binding_family()?;
+        let report_len = family.feature_report_size();
+        for chunk in 0..PROFILE_CHUNKS {
+            let offset = chunk * PROFILE_CHUNK_SIZE;
+            let data = &blob[offset..offset + PROFILE_CHUNK_SIZE];
+            let command = ProfileChunkCommand {
+                file: file_id,
+                offset: offset as u16,
+                data,
+            };
+            let mut buffer = vec![0u8; report_len];
+            let size = self.report_builder.build_report(command, &mut buffer)?;
+            self.send_feature(&buffer, size)?;
+            tokio::time::sleep(TIME_BETWEEN_COMMANDS).await;
+        }
+        Ok(())
+    }
+
+    fn binding_family(&self) -> Result<mappings::Family> {
+        mappings::Family::for_product(self.info.product_id).ok_or_else(|| {
+            Error::DeviceCommunication(format!(
+                "the key table of the keyboard 0x{:04x} is unknown, so its bindings cannot be written",
+                self.info.product_id
+            ))
+        })
+    }
+
     fn compute_average_color(&self, key_colors: &[(KeyId, Color)]) -> Color {
         if key_colors.is_empty() {
             return Color::BLACK;
@@ -623,6 +954,80 @@ impl GenericKeyboard {
 
 #[async_trait]
 impl Keyboard for GenericKeyboard {
+    /// The on-board profile protocol this keyboard speaks.
+    ///
+    /// The legacy platform's keyboards speak it: the Apex 7 family (`0x1612`, `0x1618`, `0x1652`) with
+    /// the payload layout of the Apex 7, the Apex Pro family (`0x1610`, `0x1614`, `0x1640`) with its own.
+    /// The two families share the frames and not the layout, so the codec is the family's.
+    fn onboard_codec(&self) -> Option<&'static dyn crate::devices::keyboards::onboard::OnboardProfileCodec> {
+        match self.info.product_id {
+            product_ids::APEX_7 | product_ids::APEX_7_TKL | product_ids::APEX_7_2024 => {
+                Some(&crate::devices::keyboards::protocol::macho::profile::Apex7Onboard)
+            }
+            product_ids::APEX_PRO | product_ids::APEX_PRO_TKL | product_ids::APEX_PRO_2024 => {
+                Some(&crate::devices::keyboards::protocol::macho::profile::ApexProOnboard)
+            }
+            _ => None,
+        }
+    }
+
+    fn begin_onboard_transaction(&self) -> Result<io_gate::DeviceIoGuard<'_>> {
+        self.connected_device()?;
+        self.io_gate.acquire()
+    }
+
+    /// Read one on-board profile slot (0-based).
+    async fn read_onboard_profile(&self, profile: u8) -> Result<crate::devices::keyboards::onboard::ProfileImage> {
+        self.read_profile(profile)
+    }
+
+    fn board_layout(&self) -> Result<Option<apex_pro::gen3::editor::BoardLayout>> {
+        GenericKeyboard::board_layout(self)
+    }
+
+    /// Read `pulls` windows of one on-board profile slot (0-based).
+    async fn read_onboard_profile_region(
+        &self,
+        profile: u8,
+        pulls: usize,
+    ) -> Result<crate::devices::keyboards::onboard::ProfileImage> {
+        self.read_profile_region(profile, pulls)
+    }
+
+    /// Restore one verified backup image into one slot without deploying it.
+    async fn restore_onboard_profile_region(
+        &self,
+        profile: u8,
+        region: &[u8],
+    ) -> Result<crate::devices::keyboards::onboard::WriteStats> {
+        self.restore_profile_region(profile, region)
+    }
+
+    async fn canary_write_onboard(
+        &self,
+        plan: &apex_pro::gen3::editor::CanaryPlan,
+    ) -> Result<crate::devices::keyboards::onboard::WriteStats> {
+        self.canary_write_region(plan)
+    }
+
+    async fn canary_deploy_onboard(&self, proof: &apex_pro::gen3::editor::DeployProof) -> Result<()> {
+        self.canary_deploy(proof)
+    }
+
+    /// Write one on-board profile slot (0-based) with `payload` bytes.
+    async fn write_onboard_profile(
+        &self,
+        profile: u8,
+        payload: &[u8],
+    ) -> Result<crate::devices::keyboards::onboard::WriteStats> {
+        self.write_profile(profile, payload)
+    }
+
+    /// Make the keyboard run a profile slot.
+    async fn load_onboard_profile(&self, profile: u8) -> Result<()> {
+        self.deploy_profile(profile)
+    }
+
     async fn set_color(&mut self, color: Color) -> Result<()> {
         self.zone_color_buffer.clear();
         self.zone_color_buffer.resize(self.zone_count, color);
@@ -654,6 +1059,296 @@ impl Keyboard for GenericKeyboard {
         let mut buffer = [0u8; 65];
         let size = self.report_builder.build_report(apply_command, &mut buffer)?;
         self.send_report_async(&buffer[..size]).await
+    }
+
+    /// Write the live key bindings of the layers, and the bitmap of the keys the META layer binds.
+    ///
+    /// The frames are the ones GG's own device specification builds: the legacy family sends 95 entries in
+    /// its first frame and the rest in a second one, the 2022+ family fills the feature report. The layers
+    /// go in GG's order and the bitmap follows them.
+    async fn write_live_mappings(&self, bindings: &mappings::LiveBindings) -> Result<()> {
+        Self::ensure_live_mapping_write_allowed(self.info.product_id)?;
+        let family = self.binding_family()?;
+        self.write_layer(&family, MappingLayer::Base, &bindings.base)?;
+        self.write_layer(&family, MappingLayer::Meta, &bindings.meta)?;
+        if let Some(entries) = &bindings.second_actuation {
+            self.write_layer(&family, MappingLayer::SecondActuation, entries)?;
+        }
+        // The bitmap of the keys the META layer binds.
+        let strict = family.protocol() == MappingProtocol::Generation2022;
+        let mask = mappings::meta_mask(&bindings.meta, strict);
+        let command = MetaMaskCommand {
+            command: family.protocol().meta_mask_command(),
+            mask: &mask,
+        };
+        self.send_command_async(command).await
+    }
+
+    /// Read the live key bindings of a layer, trying the transports the answer may come with.
+    ///
+    /// The legacy family gives the answer a one-byte header, which suggests it arrives on the interrupt
+    /// endpoint behind its report number; the 2022+ family declares it as the answer of the feature
+    /// report itself. Both are tried, the feature report first.
+    fn read_live_mappings(&self, layer: MappingLayer) -> Result<Vec<MappingEntry>> {
+        let family = self.binding_family()?;
+        let protocol = family.protocol();
+        let wanted = family.live_hids().len();
+        let mut entries: Vec<MappingEntry> = Vec::with_capacity(wanted);
+        let mut failures: Vec<String> = Vec::new();
+
+        for (transport, answer) in self.probe_live_mappings(layer)? {
+            match MappingReadAnswer::parse(&answer, protocol, wanted) {
+                Ok(parsed) => {
+                    tracing::debug!(
+                        "the mapping read answered on the {transport} with {} entries",
+                        parsed.entries.len()
+                    );
+                    entries.extend(parsed.entries);
+                }
+                Err(error) => failures.push(format!("{transport}: {error}")),
+            }
+        }
+        if entries.len() >= wanted {
+            entries.truncate(wanted);
+            return Ok(entries);
+        }
+        Err(Error::DeviceCommunication(format!(
+            "the keyboard did not answer the mapping read ({} entries of {wanted}; {})",
+            entries.len(),
+            failures.join("; ")
+        )))
+    }
+
+    /// Read the on-board profile of the 2022+ family and hand it back as the bytes of the blob.
+    ///
+    /// The request is GG's own: `00 83 01 <file> <size u16> <offset u32>`, one frame per chunk of 500
+    /// bytes (`base_apex_2022_wired`, `flashfs-read-payload`). The answer carries the chunk behind a
+    /// three-byte header (`read-chunks-byte-specifiers` gives the start index), so the payload of the
+    /// answer starts at its byte three.
+    ///
+    /// The schema word the profile starts with is `3` (`base_apex_2022_wired`: the profile schema is
+    /// always `3`, the *device* schema is what the firmware version picks).
+    async fn read_profile_blob(&self, slot: u8) -> Result<Vec<u8>> {
+        use crate::devices::keyboards::apex_pro::tkl_2023::profile::{PROFILE_CHUNK_SIZE, PROFILE_CHUNKS};
+        let family = self.binding_family()?;
+        if family.protocol() != MappingProtocol::Generation2022 {
+            return Err(Error::DeviceCommunication(
+                "the on-board profile of this keyboard is read with another protocol".to_string(),
+            ));
+        }
+        let report_len = family.feature_report_size();
+        let file_id = 0x80 + slot;
+        let mut blob = Vec::with_capacity(PROFILE_CHUNK_SIZE * PROFILE_CHUNKS);
+        for chunk in 0..PROFILE_CHUNKS {
+            let offset = chunk * PROFILE_CHUNK_SIZE;
+            let mut request = vec![0u8; report_len];
+            request[1] = 0x83;
+            request[2] = 0x01;
+            request[3] = file_id;
+            request[4..6].copy_from_slice(&(PROFILE_CHUNK_SIZE as u16).to_le_bytes());
+            request[6..10].copy_from_slice(&(offset as u32).to_le_bytes());
+            self.send_feature(&request, report_len)?;
+
+            // The answer carries the chunk behind three bytes.
+            let answer = self
+                .read_profile_feature_packet(0, report_len)
+                .map_err(|e| Error::DeviceCommunication(format!("the profile pull was not answered: {e}")))?;
+            if answer.len() < 3 + PROFILE_CHUNK_SIZE {
+                return Err(Error::DeviceCommunication(format!(
+                    "the answer of the profile pull holds {} bytes, a chunk needs {}",
+                    answer.len(),
+                    3 + PROFILE_CHUNK_SIZE
+                )));
+            }
+            blob.extend_from_slice(&answer[3..3 + PROFILE_CHUNK_SIZE]);
+        }
+        // The profile starts with its schema word.
+        if blob.len() < 4 || u32::from_le_bytes(blob[..4].try_into().unwrap_or([0; 4])) != 3 {
+            return Err(Error::DeviceCommunication(
+                "the answer of the profile pull does not start with the schema word 3".to_string(),
+            ));
+        }
+        Ok(blob)
+    }
+
+    /// Write the on-board profile of the 2022+ family.
+    ///
+    /// The frames are GG's own: the slot is erased, the chunks go in, the profile is validated and the
+    /// slot is deployed (`base_apex_2022_wired`).
+    ///
+    /// **The keyboard has to give the profile back first.** The project never writes a profile that was
+    /// not read from the board: a blob built from anything else replaces every other setting of the
+    /// keyboard. So the read runs first and refuses the write when the keyboard does not answer.
+    async fn patch_profile(&self, slot: u8, base: &[u8], blob: &[u8]) -> Result<()> {
+        let family = self.binding_family()?;
+        if family.protocol() != MappingProtocol::Generation2022 {
+            return Err(Error::DeviceCommunication(
+                "the on-board profile of this keyboard is written with another protocol".to_string(),
+            ));
+        }
+        // The rule of the project: no profile is written that the board did not give back.
+        let current = self.read_profile_blob(slot).await?;
+        if current != base {
+            return Err(Error::DeviceCommunication(
+                "the profile of the keyboard changed while it was being edited; the write was refused".to_string(),
+            ));
+        }
+        if blob.len() != base.len() {
+            return Err(Error::DeviceCommunication(format!(
+                "the profile the board gave back holds {} bytes, the one to write holds {}",
+                base.len(),
+                blob.len()
+            )));
+        }
+        let file_id = 0x80 + slot;
+
+        // The slot is erased before the chunks go in.
+        self.send_command_async(ProfileEraseCommand { file: file_id }).await?;
+
+        self.write_profile_chunks(file_id, blob).await?;
+
+        // The profile is validated, then the slot is deployed.
+        self.send_command_async(ProfileSlotCommand {
+            command: CommandCode::ProfileValidate,
+            slot,
+        })
+        .await?;
+        self.send_command_async(ProfileSlotCommand {
+            command: CommandCode::ProfileDeploy,
+            slot,
+        })
+        .await
+    }
+
+    /// The raw answers of a read of the on-board profile, as the keyboard sent them.
+    ///
+    /// A probe: the 2022+ family pulls its profile with `00 83 01 <file> <size u16> <offset u32>`, one frame per
+    /// chunk of 500 bytes (`base_apex_2022_wired`, `flashfs-read-payload`). Where the answer comes from
+    /// is not established, so both transports are tried and whatever arrives is reported.
+    fn probe_onboard_profile(&self, slot: u8) -> Result<Vec<(String, Vec<u8>)>> {
+        use crate::devices::keyboards::apex_pro::tkl_2023::profile::{PROFILE_CHUNK_SIZE, PROFILE_CHUNKS};
+        let family = self.binding_family()?;
+        if family.protocol() != MappingProtocol::Generation2022 {
+            return Err(Error::DeviceCommunication(
+                "the on-board profile of this keyboard is read with another protocol".to_string(),
+            ));
+        }
+        let report_len = family.feature_report_size();
+        // GG's configuration files of this family start at 0x80.
+        let file_id = 0x80 + slot;
+        let mut answers = Vec::new();
+
+        // The frame GG sends every few seconds next to the profile frames: in its own specification it is
+        // a `read-chunk` (`base_apex_2022_wired`, the profile write flow), so it may be the read of the
+        // file. What it answers is not known.
+        let mut open = vec![0u8; crate::devices::KEYBOARD_REPORT_SIZE];
+        open[1] = 0x02;
+        open[2] = 0x01;
+        open[3] = file_id;
+        self.write_profile_packet(&open)?;
+        match self.read_profile_input_packet(crate::devices::KEYBOARD_REPORT_SIZE, 300) {
+            Ok(Some(answer)) => answers.push((format!("02 01 {file_id:02X}, interrupt endpoint"), answer)),
+            Ok(None) => tracing::debug!("the interrupt endpoint answered nothing for 02 01"),
+            Err(error) => tracing::debug!("the interrupt endpoint did not answer 02 01: {error}"),
+        }
+
+        for chunk in 0..PROFILE_CHUNKS {
+            let offset = chunk * PROFILE_CHUNK_SIZE;
+            let mut request = vec![0u8; report_len];
+            request[1] = 0x83;
+            request[2] = 0x01;
+            request[3] = file_id;
+            request[4..6].copy_from_slice(&(PROFILE_CHUNK_SIZE as u16).to_le_bytes());
+            request[6..10].copy_from_slice(&(offset as u32).to_le_bytes());
+            self.send_feature(&request, report_len)?;
+            match self.read_profile_feature_packet(0, report_len) {
+                Ok(answer) => answers.push((format!("83 01 {file_id:02X}, feature report, chunk {chunk}"), answer)),
+                Err(error) => tracing::debug!("the feature report did not answer chunk {chunk}: {error}"),
+            }
+            match self.read_profile_input_packet(report_len, 200) {
+                Ok(Some(answer)) => {
+                    answers.push((
+                        format!("83 01 {file_id:02X}, interrupt endpoint, chunk {chunk}"),
+                        answer,
+                    ));
+                }
+                Ok(None) => tracing::debug!("the interrupt endpoint answered nothing for chunk {chunk}"),
+                Err(error) => tracing::debug!("the interrupt endpoint did not answer chunk {chunk}: {error}"),
+            }
+        }
+        Ok(answers)
+    }
+
+    /// Push the on-board profile of the 2022+ family, the way GG does.
+    async fn push_profile(&self, slot: u8, blob: &[u8]) -> Result<()> {
+        use crate::devices::keyboards::apex_pro::tkl_2023::profile::{PROFILE_CHUNK_SIZE, PROFILE_CHUNKS};
+        let family = self.binding_family()?;
+        if family.protocol() != MappingProtocol::Generation2022 {
+            return Err(Error::DeviceCommunication(
+                "the on-board profile of this keyboard is written with another protocol".to_string(),
+            ));
+        }
+        if blob.len() != PROFILE_CHUNK_SIZE * PROFILE_CHUNKS {
+            return Err(Error::DeviceCommunication(format!(
+                "the profile holds {} bytes, the format wants {}",
+                blob.len(),
+                PROFILE_CHUNK_SIZE * PROFILE_CHUNKS
+            )));
+        }
+        let file_id = 0x80 + slot;
+
+        // The slot is erased before the chunks go in.
+        self.send_command_async(ProfileEraseCommand { file: file_id }).await?;
+
+        self.write_profile_chunks(file_id, blob).await?;
+
+        // The profile is validated, then the slot is deployed.
+        self.send_command_async(ProfileSlotCommand {
+            command: CommandCode::ProfileValidate,
+            slot,
+        })
+        .await?;
+        self.send_command_async(ProfileSlotCommand {
+            command: CommandCode::ProfileDeploy,
+            slot,
+        })
+        .await
+    }
+
+    /// The raw answers of a live mapping read, as the keyboard sent them.
+    ///
+    /// The request goes out frame by frame, the way the family sends it, and every transport that
+    /// answered is reported with its bytes.
+    fn probe_live_mappings(&self, layer: MappingLayer) -> Result<Vec<(String, Vec<u8>)>> {
+        let family = self.binding_family()?;
+        let protocol = family.protocol();
+        let report_len = family.feature_report_size();
+        let placeholders: Vec<MappingEntry> = family.live_hids().into_iter().map(MappingEntry::unbound).collect();
+        let mut answers: Vec<(String, Vec<u8>)> = Vec::new();
+
+        for frame in mappings::frames(protocol, report_len, &placeholders) {
+            let hids: Vec<u8> = frame.iter().map(|entry| entry.hid_code).collect();
+            let command = MappingReadCommand {
+                protocol,
+                report_len,
+                layer,
+                hids: &hids,
+            };
+            let mut buffer = vec![0u8; report_len];
+            let size = self.report_builder.build_report(command, &mut buffer)?;
+            self.send_feature(&buffer, size)?;
+
+            match self.read_profile_feature_packet(0, report_len) {
+                Ok(answer) => answers.push(("feature report".to_string(), answer)),
+                Err(error) => tracing::debug!("the feature report did not answer: {error}"),
+            }
+            match self.read_profile_input_packet(report_len, 200) {
+                Ok(Some(answer)) => answers.push(("interrupt endpoint".to_string(), answer)),
+                Ok(None) => tracing::debug!("the interrupt endpoint answered nothing"),
+                Err(error) => tracing::debug!("the interrupt endpoint did not answer: {error}"),
+            }
+        }
+        Ok(answers)
     }
 
     // === Per-Key RGB Control Implementation ===
@@ -1036,6 +1731,11 @@ macro_rules! impl_keyboard_with_delegation {
             fn supports_per_key_rgb(&self) -> bool { self.inner.supports_per_key_rgb() }
             fn get_key_mapping(&self) -> Option<&KeyMapping> { self.inner.get_key_mapping() }
             async fn clear_per_key_rgb(&mut self) -> Result<()> { self.set_color(Color::BLACK).await }
+            async fn write_live_mappings(&self, bindings: &$crate::devices::keyboards::mappings::LiveBindings) -> Result<()> { self.inner.write_live_mappings(bindings).await }
+            fn read_live_mappings(&self, layer: $crate::devices::hid_reports::MappingLayer) -> Result<Vec<$crate::devices::hid_reports::MappingEntry>> { self.inner.read_live_mappings(layer) }
+            fn probe_live_mappings(&self, layer: $crate::devices::hid_reports::MappingLayer) -> Result<Vec<(String, Vec<u8>)>> { self.inner.probe_live_mappings(layer) }
+            fn probe_onboard_profile(&self, slot: u8) -> Result<Vec<(String, Vec<u8>)>> { self.inner.probe_onboard_profile(slot) }
+            async fn push_profile(&self, slot: u8, blob: &[u8]) -> Result<()> { self.inner.push_profile(slot, blob).await }
             fn get_zone_mapping(&self) -> Option<&ZoneMapping> { self.inner.get_zone_mapping() }
             async fn set_zone_effect(&mut self, effect: ZoneEffect) -> Result<()> { self.inner.set_zone_effect(effect).await }
             async fn simulate_per_key_with_zones(&mut self, key_colors: &[(KeyId, Color)]) -> Result<()> { self.inner.simulate_per_key_with_zones(key_colors).await }
@@ -1060,6 +1760,14 @@ mod tests {
     use super::*;
     use crate::devices::product_ids;
     use crate::devices::{HidCommand, PerKeyAddressingMode};
+
+    #[test]
+    fn live_keybind_gate_refuses_apex_pro_2024_without_affecting_other_models() {
+        let error = GenericKeyboard::ensure_live_mapping_write_allowed(product_ids::APEX_PRO_2024)
+            .expect_err("unqualified model must be blocked");
+        assert!(error.to_string().contains("live keybind writes are disabled"));
+        assert!(GenericKeyboard::ensure_live_mapping_write_allowed(product_ids::APEX_7).is_ok());
+    }
 
     fn create_test_device_info() -> DeviceInfo {
         DeviceInfo {

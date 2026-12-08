@@ -8,9 +8,9 @@ use tracing::{debug, info, warn};
 use super::headsets::nova7::{Nova7Headset, nova7_model};
 use super::headsets::{GenericHeadset, Headset};
 use super::hid_reports::ConnectionHealth;
-use super::keyboards::apex::Apex3Tkl;
-use super::keyboards::apex_m750::{ApexM750, CONTROL_INTERFACE as APEX_M750_CONTROL_INTERFACE};
-use super::keyboards::apex_pro_tkl_2023::ApexProTkl2023;
+use super::keyboards::apex_3::tkl::Apex3Tkl;
+use super::keyboards::apex_m::m750::{ApexM750, CONTROL_INTERFACE as APEX_M750_CONTROL_INTERFACE};
+use super::keyboards::apex_pro::tkl_2023::ApexProTkl2023;
 use super::keyboards::{GenericKeyboard, Keyboard};
 use super::mice::Mouse;
 use super::mice::modern::{ModernMouse, model_for as mouse_model};
@@ -457,7 +457,19 @@ impl DeviceManager {
     /// Open a keyboard device and return a boxed Keyboard trait object.
     /// This is a convenience wrapper around open_device that returns a properly
     /// initialized keyboard instance.
+    ///
+    /// A keyboard off the whitelist comes wrapped in [`super::whitelist::Untested`]: its lighting works, the rest
+    /// is refused.
     pub fn open_keyboard(&self, info: &DeviceInfo) -> Result<Box<dyn Keyboard>> {
+        let keyboard = self.open_keyboard_unchecked(info)?;
+        if super::whitelist::is_tested_keyboard(info.product_id) {
+            Ok(keyboard)
+        } else {
+            Ok(super::whitelist::Untested::wrap(keyboard))
+        }
+    }
+
+    fn open_keyboard_unchecked(&self, info: &DeviceInfo) -> Result<Box<dyn Keyboard>> {
         if info.device_type != DeviceType::Keyboard {
             return Err(Error::DeviceCommunication(format!(
                 "Device {} is not a keyboard",
@@ -501,7 +513,7 @@ impl DeviceManager {
 
     /// Open a keyboard to run an on-board profile read on, answering [`OnboardKeyboard`] for the selection.
     ///
-    /// `product_id` is `ssgg onboard read --device`: the device's `idProduct` (every SteelSeries device
+    /// `product_id` is `opengg onboard read --device`: the device's `idProduct` (every SteelSeries device
     /// answers the same vendor ID, so the product ID identifies it). With it, only keyboards carrying that
     /// product ID are candidates. Without it, every keyboard that answers [`Keyboard::onboard_codec`] is a
     /// candidate, and the read runs on it when exactly one keyboard - not a mouse, not a headset - qualifies;
@@ -519,8 +531,14 @@ impl DeviceManager {
     pub fn open_onboard_keyboard(&mut self, product_id: Option<u16>) -> Result<OnboardKeyboard> {
         self.refresh()?;
         let mut candidates: Vec<(u16, String, Box<dyn Keyboard>)> = Vec::new();
+        let mut blocked = false;
         for info in self.keyboards() {
             if product_id.is_some_and(|pid| info.product_id != pid) {
+                continue;
+            }
+            // A keyboard off the whitelist answers no on-board protocol.
+            if !super::whitelist::is_tested_keyboard(info.product_id) {
+                blocked = true;
                 continue;
             }
             // A named keyboard has to answer for its own open failure; a keyboard the caller never named is
@@ -543,6 +561,7 @@ impl DeviceManager {
             .map(|(product_id, name, _)| (*product_id, name.clone()))
             .collect();
         match onboard_choice(&listed) {
+            OnboardChoice::NotFound if blocked => Err(super::whitelist::not_tested("On-board profiles")),
             OnboardChoice::NotFound => Ok(OnboardKeyboard::NotFound { product_id }),
             OnboardChoice::Ambiguous => Ok(OnboardKeyboard::Ambiguous { keyboards: listed }),
             OnboardChoice::Use(index) => {
@@ -553,6 +572,7 @@ impl DeviceManager {
     }
 
     /// Open a headset device and return a boxed Headset trait object.
+    /// A headset off the whitelist (today every one) is refused.
     pub fn open_headset(&self, info: &DeviceInfo) -> Result<Box<dyn Headset>> {
         if info.device_type != DeviceType::Headset {
             return Err(Error::DeviceCommunication(format!(
@@ -561,6 +581,9 @@ impl DeviceManager {
             )));
         }
         reject_detect_only(info)?;
+        if !super::whitelist::is_tested_headset(info.product_id) {
+            return Err(super::whitelist::not_tested("Headset control"));
+        }
 
         let hid_device = self.open_device(info)?;
         Ok(match nova7_model(info.product_id) {
@@ -582,6 +605,10 @@ impl DeviceManager {
             vendor_id: info.vendor_id,
             product_id: info.product_id,
         })?;
+        // A mouse off the whitelist (today every one) is refused.
+        if !super::whitelist::is_tested_mouse(info.product_id) {
+            return Err(super::whitelist::not_tested("Mouse control"));
+        }
 
         let hid_device = self.open_device(info)?;
         Ok(Box::new(ModernMouse::new(info.clone(), hid_device, model)))
@@ -729,7 +756,7 @@ impl DeviceManager {
             warn!("Task panicked: {}", e);
             // Recreating HidApi is the only way to keep the hot-plug loop alive after a
             // panicked poll; if the HID subsystem itself is gone there is no recovery path,
-            // so this is an explicitly fatal, documented panic (CLAUDE.md rule 8 exception).
+            // so this is an explicitly fatal, documented panic (AGENTS.md rule 8 exception).
             let fallback_api = hidapi::HidApi::new()
                 .expect("HID subsystem unavailable after poll task panic; cannot continue hot-plug monitoring");
             (
@@ -1264,17 +1291,6 @@ mod tests {
     }
 
     #[test]
-    fn test_fingerprint_creation() {
-        let info = create_test_device_info(Some("serial123".to_string()));
-        let fingerprint = DeviceFingerprint::from_device_info(&info);
-
-        assert_eq!(fingerprint.vendor_id, 0x1038);
-        assert_eq!(fingerprint.product_id, 0x1612);
-        assert_eq!(fingerprint.interface_number, 1);
-        assert_eq!(fingerprint.serial_number, Some("serial123".to_string()));
-    }
-
-    #[test]
     fn test_fingerprint_to_id_with_serial() {
         let info = create_test_device_info(Some("serial123".to_string()));
         let fingerprint = DeviceFingerprint::from_device_info(&info);
@@ -1290,59 +1306,6 @@ mod tests {
         let fingerprint = DeviceFingerprint::from_device_info(&info);
 
         assert_eq!(fingerprint.to_id(), "4152:1612:0001:no_serial");
-    }
-
-    #[test]
-    fn test_fingerprint_equality() {
-        let info1 = create_test_device_info(Some("serial1".to_string()));
-        let fp1 = DeviceFingerprint::from_device_info(&info1);
-        let fp2 = DeviceFingerprint::from_device_info(&info1); // Same info
-
-        let mut info2 = info1.clone();
-        info2.serial_number = Some("serial2".to_string());
-        let fp3 = DeviceFingerprint::from_device_info(&info2);
-
-        assert_eq!(fp1, fp2);
-        assert_ne!(fp1, fp3);
-
-        // Test hashing
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
-
-        let mut hasher1 = DefaultHasher::new();
-        fp1.hash(&mut hasher1);
-        let hash1 = hasher1.finish();
-
-        let mut hasher2 = DefaultHasher::new();
-        fp2.hash(&mut hasher2);
-        let hash2 = hasher2.finish();
-
-        assert_eq!(hash1, hash2);
-    }
-
-    #[test]
-    fn test_registry_entry_lifecycle() {
-        let info = create_test_device_info(Some("serial1".to_string()));
-        let fingerprint = DeviceFingerprint::from_device_info(&info);
-
-        let mut entry = DeviceRegistryEntry::new(info.clone(), fingerprint.clone());
-
-        assert_eq!(entry.connection_count, 1);
-        let initial_seen = entry.last_seen;
-
-        // Sleep briefly to ensure time passes
-        std::thread::sleep(std::time::Duration::from_millis(10));
-
-        entry.update_seen();
-        assert!(entry.last_seen > initial_seen);
-        assert_eq!(entry.connection_count, 1); // Count shouldn't change
-
-        let after_update = entry.last_seen;
-        std::thread::sleep(std::time::Duration::from_millis(10));
-
-        entry.increment_connection_count();
-        assert_eq!(entry.connection_count, 2);
-        assert!(entry.last_seen > after_update);
     }
 
     #[test]

@@ -4,7 +4,6 @@
 //! the older Rival, Sensei and Kana families and the older wireless families use other command sets and are
 //! not implemented. No mouse command has been run on hardware.
 
-pub mod dpi_tables;
 pub mod modern;
 
 use super::Device;

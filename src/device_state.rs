@@ -121,6 +121,35 @@ pub struct KeyboardState {
     pub brightness: u8,
 }
 
+/// What the window asks the daemon about the lights.
+///
+/// The daemon owns the lighting of the keyboard while it runs: it paints the
+/// frames of the effect and the overlays of the games. The window does not
+/// paint over it, it tells the daemon what to paint.
+#[derive(Debug)]
+pub enum Lighting {
+    /// Paint the effect on a keyboard.
+    Paint {
+        /// The keyboard the effect is for.
+        device: DeviceId,
+        /// The effect to paint.
+        effect: Effect,
+        /// The brightness, in percent.
+        brightness: u8,
+    },
+    /// [EXPERIMENTAL] Replace the live per-key lighting frame.
+    PerKey {
+        device: DeviceId,
+        colors: Vec<(u8, [u8; 3], f32)>,
+        reply: tokio::sync::oneshot::Sender<std::result::Result<(), String>>,
+    },
+    /// Leave the per-key editor and resume whole-keyboard lighting.
+    ClearPerKey { device: DeviceId },
+    /// Another program manages this keyboard's lights (`external: true`): leave them alone; or opengg takes
+    /// them back.
+    External { device: DeviceId, external: bool },
+}
+
 impl Default for KeyboardState {
     fn default() -> Self {
         Self {

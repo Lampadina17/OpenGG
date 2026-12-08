@@ -8,7 +8,7 @@
 //! file-id base, payload sizes, schema words and the payload struct offsets all come from this platform's
 //! own device specification, and from the read and write captures of an Apex 7. Nothing is generic - the Gen3
 //! platform (`0x1628`) reads its on-board profile through a different transport
-//! ([`crate::devices::keyboards::apex_pro_tkl_2023_profile`]) and shares none of it. The engine's protocol
+//! ([`crate::devices::keyboards::apex_pro::tkl_2023::profile`]) and shares none of it. The engine's protocol
 //! file (`lisp/apex_7.lisp`) covers the whole legacy platform, so its words are evidence for the
 //! `0x1614` / `0x1616` / `0x1618` siblings too; those `.lisp` files are the **decrypted** contents of the
 //! `*.edevice` device specifications the Engine ships encrypted. This crate enables the path on the board it
@@ -82,7 +82,11 @@ use crate::devices::hid_reports::{
     HidCommand, ONBOARD_FEATURE_REPORT_SIZE, ONBOARD_MAX_READ_LEN, ONBOARD_OUTPUT_REPORT_SIZE, ONBOARD_READ_WIRE_BYTES,
     OnboardBufferWriteCommand, OnboardFileCommitCommand, OnboardFileOpenCommand, OnboardPayloadPushCommand,
 };
-use crate::devices::keyboards::apex_pro_tkl_2023_profile::profile_checksum;
+use crate::devices::keyboards::apex_pro::tkl_2023::profile::profile_checksum;
+use crate::devices::keyboards::macros::{
+    MACRO_PLAYBACK_ONCE, MACRO_PLAYBACK_REPEAT, MACRO_PLAYBACK_REPEAT_WHILE_PRESSED, MACRO_PLAYBACK_TOGGLE,
+    MACRO_PLAYBACK_TOGGLE_HOLD, MacroEvent,
+};
 use crate::devices::keyboards::onboard::OnboardProfileCodec;
 // Generic payload helpers live in the interface module; re-exported here because this family's decode,
 // encode and read path name them through it.
@@ -95,6 +99,17 @@ use serde_json::json;
 pub const SCHEMA_A: u16 = 0x000A;
 /// Schema used from firmware `4.16.3` (adds the Rapid Tap block).
 pub const SCHEMA_B: u16 = 0x000B;
+/// The schema words the Apex Pro family uses, one per firmware generation.
+///
+/// Each schema word names a **different payload layout**, not one shared layout:
+/// `0x000A` is 11,788 bytes (the Pro adds a 140-byte sensitivity block to the Apex 7's 11,648),
+/// `0x000B` / `0x000C` are 12,348, `0x000D` / `0x000E` are 12,508 and `0x000F` (Rapid Tap) is
+/// 12,560. GG's own specification (`base_apex_pro`, `get-schema-version-from-fw-version`) names
+/// them: `0x000A` (before 4.3.0), `0x000B` (4.3.0), `0x000C` (4.6.1), `0x000D` (4.8.0),
+/// `0x000E` (4.15.6) and `0x000F` (4.16.0). [`PAYLOAD_LEN_A`] is the Apex 7's schema A, not the
+/// Pro's. Only Pro schema F is decoded, through the separate read-only decoder; other Pro
+/// schemas are recognized as revisions but refused by the decoder.
+pub const PRO_SCHEMAS: [u16; 6] = [0x000A, 0x000B, 0x000C, 0x000D, 0x000E, 0x000F];
 /// Payload length of schema [`SCHEMA_A`] profiles, in bytes.
 pub const PAYLOAD_LEN_A: usize = 11_648;
 /// Payload length of schema [`SCHEMA_B`] profiles, in bytes.
@@ -116,13 +131,13 @@ pub const PULLS_PER_FILE: usize = 12;
 /// File id of profile slot 0; slot `n` is this plus `n`.
 pub const PROFILE_FS_BASE: u16 = 0x0201;
 /// Highest profile slot the device offers (`0..=4`), a fixed slot count of the platform. GG names the
-/// same slots `Config 1` .. `Config 5`, and `ssgg onboard` takes that number: `--profile N` reads slot
+/// same slots `Config 1` .. `Config 5`, and `opengg onboard` takes that number: `--profile N` reads slot
 /// `N - 1`, the file it pulls as `0x020N`.
 pub const MAX_PROFILE_INDEX: u8 = 4;
 /// File id of the per-profile lighting config of slot 0; slot `n` is this plus `n`.
 ///
 /// Presumed lighting from the engine's protocol words, **not confirmed on hardware**: no `0x030N` file has
-/// ever been read from or written to a keyboard, and nothing in ssgg addresses these ids - every frame the
+/// ever been read from or written to a keyboard, and nothing in opengg addresses these ids - every frame the
 /// read and the write paths run on hardware is on a [`PROFILE_FS_BASE`] (`0x020N`) profile file.
 pub const LIGHTING_FS_BASE: u16 = 0x0301;
 /// Macro data block inside a profile payload, in bytes.
@@ -212,6 +227,26 @@ pub const PROFILE_FILE_BYTES: usize = PULLS_PER_FILE * DEVICE_RESOURCE_BUFFER_LE
 /// Payload reads per pull: one pull fills [`DEVICE_RESOURCE_BUFFER_LEN`], each read drains
 /// [`PAYLOAD_READ_LEN`] of it.
 pub const READS_PER_PULL: usize = DEVICE_RESOURCE_BUFFER_LEN / PAYLOAD_READ_LEN;
+
+/// [EXPERIMENTAL] Offset of the checksum word of the schema `0x000F` profile an Apex Pro 2024 (`0x1640`)
+/// on firmware `4.16.8` wrote, observed in GG's own writes of Config 1 and Config 2.
+///
+/// The legacy layout's [`checksum_offset`] puts the word inside [`PROFILE_FILE_BYTES`], earlier than this:
+/// the schema `0x000F` payload is longer than the one the legacy codec knows.
+pub const APEX_PRO_2024_CHECKSUM_OFFSET: usize = 0x310c;
+/// [EXPERIMENTAL] Length of that payload: the four checksum bytes are the last bytes GG wrote before the
+/// zero padding of [`PROFILE_REGION_BYTES`].
+pub const APEX_PRO_2024_PAYLOAD_LEN: usize = APEX_PRO_2024_CHECKSUM_OFFSET + 4;
+/// [EXPERIMENTAL] Pulls a complete read of that profile needs: [`PROFILE_FILE_BYTES`] stops before its
+/// checksum word, thirteen pulls cover it.
+///
+/// The Apex Pro 2024 read uses this count; full-region backups use forty pulls.
+pub const APEX_PRO_2024_PULLS: usize = 13;
+/// [EXPERIMENTAL] Bytes those pulls cover.
+pub const APEX_PRO_2024_READ_BYTES: usize = APEX_PRO_2024_PULLS * DEVICE_RESOURCE_BUFFER_LEN;
+
+const _: () = assert!(PROFILE_FILE_BYTES < APEX_PRO_2024_PAYLOAD_LEN);
+const _: () = assert!(APEX_PRO_2024_PAYLOAD_LEN <= APEX_PRO_2024_READ_BYTES);
 
 // The write geometry, from the engine's write API and the Apex 7 write capture, which
 // reproduces it frame for frame (descriptor citations live in the write doc, not here):
@@ -305,7 +340,7 @@ impl OnboardWriteFrame {
         }
     }
 
-    /// The line `ssgg onboard write --dry-run` prints for this frame: the frame's own numbers and the wire
+    /// The line `opengg onboard write --dry-run` prints for this frame: the frame's own numbers and the wire
     /// length it goes out in.
     #[must_use]
     pub fn line(&self) -> String {
@@ -338,8 +373,8 @@ impl OnboardWriteFrame {
     }
 }
 
-/// The frames `ssgg` sends for one on-board profile write, in wire order: built by [`write_plan`], printed
-/// by `ssgg onboard write --dry-run`, sent by a keyboard's write path.
+/// The frames `opengg` sends for one on-board profile write, in wire order: built by [`write_plan`], printed
+/// by `opengg onboard write --dry-run`, sent by a keyboard's write path.
 ///
 /// The geometry is capture-confirmed and confirmed on hardware on an Apex 7 (`0x1612`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,9 +410,9 @@ impl OnboardWritePlan {
 /// not only the payload: the capture shows all 40 windows, the last 28 of them all zero.
 ///
 /// The deploy frame (0x89) is not part of the plan; the write path sends it right after the commit, and
-/// `ssgg onboard load` sends it on its own.
+/// `opengg onboard load` sends it on its own.
 ///
-/// Geometry capture-confirmed on Apex 7, and sent on an Apex 7 by `ssgg` (2026-10-20).
+/// Geometry capture-confirmed on Apex 7, and sent on an Apex 7 by `opengg` (2026-10-20).
 ///
 /// A write pads the payload out to the whole region; a slot is verified from the device by reading it back
 /// with the read path and diffing the payload - an on-board write has no read-back frame of its own.
@@ -477,7 +512,97 @@ pub fn write_plan(profile: u8, payload: &[u8]) -> Result<OnboardWritePlan> {
     })
 }
 
-/// Counts from one on-board profile write run, the summary `ssgg onboard write` prints after a finished
+/// Frames to restore **one already-verified profile image** into one slot, without deploying it.
+///
+/// This is the separate, restricted write path of the GUI restore. It is not
+/// [`write_plan`](self::write_plan): it accepts only the observed Apex Pro 2024 schema `0x000F` layout,
+/// only the full `PROFILE_REGION_BYTES` region a backup captured, and only when the image's own
+/// STM32 CRC-32 word at [`APEX_PRO_2024_CHECKSUM_OFFSET`] matches. It invents no byte: every frame
+/// carries bytes the caller verified against a manifest SHA-256.
+///
+/// The plan stops at the commit (`0xEB`) and does **not** carry deploy (`0x89`).
+/// That does not establish safety: erase is destructive, and active-slot/canary gates are mandatory.
+///
+/// # Errors
+///
+/// [`Error::InvalidConfig`] for any other schema, length or checksum.
+pub fn restore_write_plan(profile: u8, region: &[u8]) -> Result<OnboardWritePlan> {
+    if profile > MAX_PROFILE_INDEX {
+        return Err(Error::InvalidConfig(format!(
+            "profile slot {profile} out of range: the engine accepts 0..{MAX_PROFILE_INDEX}"
+        )));
+    }
+    if schema_of(region) != 0x000F {
+        return Err(Error::InvalidConfig(format!(
+            "restore accepts the observed Apex Pro 2024 schema 0x000F only, not 0x{:04X}",
+            schema_of(region)
+        )));
+    }
+    if region.len() != PROFILE_REGION_BYTES {
+        return Err(Error::InvalidConfig(format!(
+            "restore writes the full {PROFILE_REGION_BYTES}-byte profile region, not {} bytes",
+            region.len()
+        )));
+    }
+    if region.len() < APEX_PRO_2024_PAYLOAD_LEN {
+        return Err(Error::InvalidConfig(format!(
+            "restore image is {} bytes, the schema 0x000F payload ends at {APEX_PRO_2024_PAYLOAD_LEN}",
+            region.len()
+        )));
+    }
+    let stored = u32::from_le_bytes([
+        region[APEX_PRO_2024_CHECKSUM_OFFSET],
+        region[APEX_PRO_2024_CHECKSUM_OFFSET + 1],
+        region[APEX_PRO_2024_CHECKSUM_OFFSET + 2],
+        region[APEX_PRO_2024_CHECKSUM_OFFSET + 3],
+    ]);
+    let computed = compute_checksum(&region[..APEX_PRO_2024_CHECKSUM_OFFSET]);
+    if stored != computed {
+        return Err(Error::InvalidConfig(format!(
+            "restore image checksum {stored:08X} does not match {computed:08X}: refusing to write it"
+        )));
+    }
+
+    let fs_id = profile_file_id(profile);
+    let mut frames = Vec::with_capacity(2 + WRITE_WINDOW_COUNT * 3);
+    frames.push(OnboardWriteFrame::FileOpen { fs_id });
+    for window in 0..WRITE_WINDOW_COUNT {
+        let base = window * WRITE_PUSH_BYTES;
+        let file_offset = u32::try_from(base)
+            .map_err(|e| Error::InvalidConfig(format!("profile file offset {base} does not fit u32: {e}")))?;
+        for half in 0..2 {
+            let start = base + half * WRITE_CHUNK_BYTES;
+            let buffer_offset = u16::try_from(half * WRITE_CHUNK_BYTES).map_err(|e| {
+                Error::InvalidConfig(format!(
+                    "buffer offset {} does not fit u16: {e}",
+                    half * WRITE_CHUNK_BYTES
+                ))
+            })?;
+            frames.push(OnboardWriteFrame::BufferWrite {
+                buffer_offset,
+                data: region[start..start + WRITE_CHUNK_BYTES].to_vec(),
+            });
+        }
+        frames.push(OnboardWriteFrame::Push {
+            fs_id,
+            file_offset,
+            size: u16::try_from(WRITE_PUSH_BYTES)
+                .map_err(|e| Error::InvalidConfig(format!("push size {WRITE_PUSH_BYTES} does not fit u16: {e}")))?,
+        });
+    }
+    frames.push(OnboardWriteFrame::Commit { profile });
+
+    Ok(OnboardWritePlan {
+        profile,
+        fs_id,
+        payload_len: APEX_PRO_2024_PAYLOAD_LEN,
+        region_bytes: PROFILE_REGION_BYTES,
+        checksum: stored,
+        frames,
+    })
+}
+
+/// Counts from one on-board profile write run, the summary `opengg onboard write` prints after a finished
 /// write. A keyboard's write path fills these from the frames it sent and the answers it read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WriteStats {
@@ -511,7 +636,7 @@ pub fn write_stats(plan: &OnboardWritePlan) -> WriteStats {
     stats
 }
 
-/// The lines `ssgg onboard write --dry-run` prints: the geometry, every frame in wire order, and the deploy
+/// The lines `opengg onboard write --dry-run` prints: the geometry, every frame in wire order, and the deploy
 /// frame the write path sends after it. No keyboard is involved.
 #[must_use]
 pub fn write_plan_lines(plan: &OnboardWritePlan) -> Vec<String> {
@@ -754,6 +879,110 @@ pub struct ProfileImage {
 }
 
 impl ProfileImage {
+    /// [EXPERIMENTAL] Check the observed Apex Pro 2024 firmware 4.16.8 schema `0x000F` image.
+    ///
+    /// This is an offline integrity check, not authorization to read or write hardware. A valid CRC does
+    /// not establish that the layout is understood or that a write would be safe.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Profile`] when identity, coverage, schema, length, or checksum do not match the
+    /// narrowly observed case.
+    pub fn validate_apex_pro_2024_observation(&self) -> Result<()> {
+        if self.product_id != Some(crate::devices::product_ids::APEX_PRO_2024)
+            || self.firmware.as_deref() != Some("4.16.8")
+        {
+            return Err(Error::Profile(
+                "image identity is not the observed Apex Pro 2024 firmware".to_string(),
+            ));
+        }
+        self.validate_record_coverage()?;
+        let checksum_end = APEX_PRO_2024_CHECKSUM_OFFSET + 4;
+        if self.data.len() < checksum_end || schema_of(&self.data) != 0x000f {
+            return Err(Error::Profile(
+                "image is too short or does not carry schema 0x000F".to_string(),
+            ));
+        }
+        let stored = u32::from_le_bytes([
+            self.data[APEX_PRO_2024_CHECKSUM_OFFSET],
+            self.data[APEX_PRO_2024_CHECKSUM_OFFSET + 1],
+            self.data[APEX_PRO_2024_CHECKSUM_OFFSET + 2],
+            self.data[APEX_PRO_2024_CHECKSUM_OFFSET + 3],
+        ]);
+        if stored != compute_checksum(&self.data[..APEX_PRO_2024_CHECKSUM_OFFSET]) {
+            return Err(Error::Profile(
+                "observed schema 0x000F checksum does not match".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Check that the assembled image contains a complete, unmodified sequence of recorded pulls.
+    ///
+    /// This checks only record coverage and assembly consistency. It does not verify a profile checksum,
+    /// device identity, protocol semantics, or whether a longer hardware read is supported.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Profile`] if the image is empty, incomplete, inconsistent, or contains a reply
+    /// that the assembler would replace as garbage.
+    pub fn validate_record_coverage(&self) -> Result<()> {
+        self.validate_coverage(false)
+    }
+
+    /// Validate a raw backup without classifying byte patterns as garbage.
+    /// Complete framing and byte-exact assembly are required; payload CRC and independent
+    /// double reads must still be checked by the backup caller.
+    pub fn validate_raw_record_coverage(&self) -> Result<()> {
+        self.validate_coverage(true)
+    }
+
+    fn validate_coverage(&self, preserve_ff: bool) -> Result<()> {
+        if self.data.is_empty() || !self.data.len().is_multiple_of(DEVICE_RESOURCE_BUFFER_LEN) {
+            return Err(Error::Profile(
+                "profile image length is not a whole number of pulls".to_string(),
+            ));
+        }
+        let count = self.data.len() / DEVICE_RESOURCE_BUFFER_LEN;
+        if self.chunks.len() != count {
+            return Err(Error::Profile(format!(
+                "profile has {} pull records, expected {count}",
+                self.chunks.len()
+            )));
+        }
+        for (index, chunk) in self.chunks.iter().enumerate() {
+            let start = index * DEVICE_RESOURCE_BUFFER_LEN;
+            if chunk.index != index
+                || usize::try_from(chunk.file_offset).ok() != Some(start)
+                || chunk.fs_id != profile_file_id(self.profile_slot)
+                || chunk.reads.len() != READS_PER_PULL
+            {
+                return Err(Error::Profile(format!(
+                    "profile pull {index} is missing or out of order"
+                )));
+            }
+            for (read, reply) in chunk.reads.iter().enumerate() {
+                let offset = read * PAYLOAD_READ_LEN;
+                if reply.data.len() != PAYLOAD_READ_LEN
+                    || (!preserve_ff && (reply.all_ff || reply.data.starts_with(&[0xff, 0xff, 0xff, 0xff])))
+                    || (reply.header && reply_mismatch(reply, offset as u16, PAYLOAD_READ_LEN as u16).is_some())
+                    || self.data[start + offset..start + offset + PAYLOAD_READ_LEN] != reply.data
+                {
+                    return Err(Error::Profile(format!(
+                        "profile pull {index}, read {read} at file offset {:#X} is incomplete or altered \
+                         (length {}, expected {PAYLOAD_READ_LEN}; FF-prefix {}; header mismatch {}; assembly mismatch {})",
+                        start + offset,
+                        reply.data.len(),
+                        reply.all_ff,
+                        reply.header && reply_mismatch(reply, offset as u16, PAYLOAD_READ_LEN as u16).is_some(),
+                        self.data[start + offset..start + offset + PAYLOAD_READ_LEN] != reply.data,
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Assemble collected records into the profile image and tally reply statistics.
     ///
     /// Reads are scattered by their file offset; reads past [`PROFILE_FILE_BYTES`] are kept in the
@@ -763,9 +992,31 @@ impl ProfileImage {
     ///
     /// [`Error::InvalidConfig`] when `profile_slot` is out of range.
     pub fn assemble(profile_slot: u8, chunks: Vec<ChunkRecord>) -> Result<Self> {
+        Self::assemble_with_len(profile_slot, chunks, PROFILE_FILE_BYTES)
+    }
+
+    /// Assemble collected records into an image of an explicit length.
+    ///
+    /// Legacy assembly semantics at an explicit length. Raw backups instead use
+    /// `assemble_raw_with_len` to preserve FF-prefixed pages byte for byte.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidConfig`] when `profile_slot` is out of range.
+    pub(crate) fn assemble_with_len(profile_slot: u8, chunks: Vec<ChunkRecord>, image_len: usize) -> Result<Self> {
+        Self::assemble_impl(profile_slot, chunks, image_len, false)
+    }
+
+    /// Preserve all raw reply bytes, including FF-prefixed pages. This is not a decode:
+    /// neither zero filling nor legacy garbage-page normalization is appropriate for backups.
+    pub(crate) fn assemble_raw_with_len(profile_slot: u8, chunks: Vec<ChunkRecord>, image_len: usize) -> Result<Self> {
+        Self::assemble_impl(profile_slot, chunks, image_len, true)
+    }
+
+    fn assemble_impl(profile_slot: u8, chunks: Vec<ChunkRecord>, image_len: usize, preserve_ff: bool) -> Result<Self> {
         validate_profile(profile_slot)?;
 
-        let mut data = vec![0u8; PROFILE_FILE_BYTES];
+        let mut data = vec![0u8; image_len];
         let mut reads_read = 0usize;
         let mut header_mismatches = 0usize;
         let mut zero_reads = 0usize;
@@ -798,20 +1049,20 @@ impl ProfileImage {
                 if reply.data.is_empty() {
                     continue;
                 }
-                if cursor >= PROFILE_FILE_BYTES {
+                if cursor >= image_len {
                     continue;
                 }
                 let end = cursor + reply.data.len();
-                if reply.all_ff {
+                if reply.all_ff && !preserve_ff {
                     // A page whose first four bytes are FF is garbage from the device's point of view; the
                     // reference implementation replaces it with zeroes and so do we. Only this page: the
                     // next read of the pull is a page of its own and still lands at its own offset.
                     garbage_reads += 1;
-                    let page = reply.data.len().min(PROFILE_FILE_BYTES - cursor);
+                    let page = reply.data.len().min(image_len - cursor);
                     data[cursor..cursor + page].fill(0);
                     cursor += page;
-                } else if end > PROFILE_FILE_BYTES {
-                    let room = PROFILE_FILE_BYTES.saturating_sub(cursor);
+                } else if end > image_len {
+                    let room = image_len.saturating_sub(cursor);
                     data[cursor..cursor + room].copy_from_slice(&reply.data[..room]);
                     cursor += room;
                 } else {
@@ -891,6 +1142,44 @@ pub fn payload_len_for_schema(schema: u16) -> Result<usize> {
     }
 }
 
+/// The payload layouts of the legacy platform.
+///
+/// The Apex 7 carries the Rapid Tap block in its profile: schema A is 11,648 bytes and schema B
+/// 11,696. The Apex Pro family uses a **different layout per schema word**: A is 11,788, B/C
+/// 12,348, D/E 12,508 and F 12,560 (see `base_apex_pro.lisp`). The `Pro` arm only
+/// decodes schema F, in a separate read-only module; other revisions are explicitly refused.
+/// The two families share the frames, not the layout.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LegacyLayout {
+    /// The Apex 7: schema A or schema B, the Rapid Tap block in schema B.
+    Apex7,
+    /// The Apex Pro family: the schema word names the layout (see the enum documentation).
+    Pro,
+}
+
+impl LegacyLayout {
+    /// Whether a payload of this layout carries the Rapid Tap block.
+    const fn has_rapid_tap(self, schema: u16) -> bool {
+        matches!(self, LegacyLayout::Apex7) && schema == SCHEMA_B
+    }
+
+    /// The length of a payload of a schema this layout knows.
+    pub fn payload_len(self, schema: u16) -> Result<usize> {
+        match self {
+            LegacyLayout::Apex7 => payload_len_for_schema(schema),
+            LegacyLayout::Pro => {
+                if schema == 0x000F {
+                    Ok(APEX_PRO_2024_PAYLOAD_LEN)
+                } else {
+                    Err(Error::Profile(format!(
+                        "Apex Pro schema 0x{schema:04X} decode is not implemented; only schema F is supported"
+                    )))
+                }
+            }
+        }
+    }
+}
+
 /// Offset of the trailing checksum word and the length of the region it covers.
 pub fn checksum_offset(payload_len: usize) -> usize {
     payload_len - 4
@@ -923,12 +1212,13 @@ pub struct KeyMapping {
     /// Four raw key-code bytes, hex.
     pub key_codes: String,
     /// For a `0x71` macro binding, the binding index this slot carries; `None` for every other
-    /// function: `key_codes[2]`, the third code byte. The record it binds is the one at
-    /// `index / MACRO_INDEX_STRIDE` ([`MACRO_INDEX_STRIDE`] carries the measurement), so a binding of 7
-    /// and a binding of 11 both bind the record at ordinal 1, and an index whose ordinal is past the
-    /// record list is the deleted-macro state - GG deletes the macro and leaves the key bound.
-    /// `[EXPERIMENTAL]`: the record list has no stride and no length word; a block the walker cannot walk
-    /// is refused by [`encode_json`] instead of written back.
+    /// function: `key_codes[2]`, the third code byte. The index is the **offset of the record in
+    /// the macro block, in four-byte units**: the record that starts there is the one the key
+    /// plays, so a binding of 7 and a binding of 11 both name the record that starts at 7, and an
+    /// index past the record list is the deleted-macro state - GG deletes the macro and leaves the
+    /// key bound to it.
+    /// `[EXPERIMENTAL]`: the walk follows the number of the events of every record, which is what
+    /// the bytes of a profile with GG macros show.
     pub macro_index: Option<u8>,
 }
 
@@ -1017,48 +1307,8 @@ pub struct MacroSummary {
 
 /// Marker byte that starts a packed macro record.
 pub const MACRO_RECORD_MARKER: u8 = 0x77;
-/// Action byte of a key press or release inside a macro record.
-pub const MACRO_ACTION_KEY: u8 = 0x02;
-/// Action byte of a timed pause inside a macro record.
-pub const MACRO_ACTION_DELAY: u8 = 0x04;
-/// Bytes of a macro record header: `0x77 | mode | id u16 | flags u16 | interval u16`.
+/// Bytes of a macro record header: `0x77 | playback | events u16 | flags u16 | delay u16`.
 pub const MACRO_HEADER_LEN: usize = 8;
-/// Bytes of a macro press action: `0x02 | key | 0x01 0x01 | word u16 | ms u16`.
-pub const MACRO_PRESS_LEN: usize = 8;
-/// Bytes of a macro release action: `0x02 | key | 0x01 0x00`.
-pub const MACRO_RELEASE_LEN: usize = 4;
-/// Bytes of a macro delay action: `0x04 | 0x00 | ms u16`.
-pub const MACRO_DELAY_LEN: usize = 4;
-/// Macro mode GG writes for "play again every interval": the META + Insert binding of profile 1 in
-/// the read round is a mode 4 record that presses `4` with `interval` 5000 ms.
-pub const MACRO_MODE_REPEAT: u8 = 4;
-/// Macro mode of a record that plays once, stepping `interval` ms between its actions.
-pub const MACRO_MODE_ONCE: u8 = 1;
-/// Records per binding index: a `0x71` mapping row carries `record ordinal * MACRO_INDEX_STRIDE` in its
-/// third code byte, so the index a key carries is `7` times the position of the record it binds, and
-/// `index / MACRO_INDEX_STRIDE` is the record. `[EXPERIMENTAL]`: every binding a read carried resolved by
-/// `index / 7` to a record whose content matched the bound key, and the largest binding seen (117 =
-/// 7 * 16 + 5) needs 17 records, the same order of size as the block holds. The encode side writes these
-/// bytes back, and an encode verified against clean and modified profiles has been written on an Apex 7.
-pub const MACRO_INDEX_STRIDE: usize = 7;
-
-/// One action of a packed macro record. `[EXPERIMENTAL]`: the split below is what makes the 134
-/// non-zero bytes of the only read that carries macros parse exactly, and the press `word` (4 in
-/// every press seen) is still unexplained.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct MacroAction {
-    /// `press`, `release` or `delay`.
-    pub kind: &'static str,
-    /// Key code of a press or release, absent on a delay.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key: Option<u8>,
-    /// `u16` a press carries between its key byte and its duration.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub word: Option<u16>,
-    /// Milliseconds: press duration on a press, pause length on a delay.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ms: Option<u16>,
-}
 
 /// One packed record of the macro data block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1070,178 +1320,77 @@ pub struct OnboardMacro {
     pub ordinal: usize,
     /// Offset of the record inside the payload.
     pub offset: usize,
-    /// Mode byte, see [`MACRO_MODE_REPEAT`] and [`MACRO_MODE_ONCE`]; `[EXPERIMENTAL]`, two records seen.
-    pub mode: u8,
-    /// Mode as a word, for the summary line.
-    pub mode_name: &'static str,
-    /// Record id (3 and 27 in the only read with macros; read as GG's database id).
-    pub id: u16,
-    /// The two bytes every record seen carries as `01 01`, unexplained.
+    /// The playback type, one of the `MACRO_PLAYBACK_*` of the crate.
+    pub playback: u8,
+    /// Playback type as a word, for the summary line.
+    pub playback_name: &'static str,
+    /// The two bytes GG writes behind the number of the events.
     pub flags: u16,
-    /// Repeat interval in mode [`MACRO_MODE_REPEAT`], inter-action delay in mode [`MACRO_MODE_ONCE`].
-    pub interval_ms: u16,
-    /// Bytes the record fills: header plus its actions. The list is packed with no length word, so
-    /// this is what the decoder walked. In the reference read 2076 + 20 + 116 = 2212 is where the
-    /// block content ends.
+    /// The delay between two plays, in milliseconds.
+    pub delay_ms: u16,
+    /// Bytes the record fills: header plus its events.
     pub record_bytes: usize,
-    /// Number of actions parsed.
-    pub action_count: usize,
-    /// Actions of the record, in order.
-    pub actions: Vec<MacroAction>,
+    /// Number of events parsed.
+    pub event_count: usize,
+    /// The events of the record, in order.
+    pub events: Vec<MacroEvent>,
     /// Raw record bytes, hex.
     pub raw: String,
 }
 
-/// Mode byte as a word.
+/// Playback type as a word.
 #[must_use]
-pub fn macro_mode_name(mode: u8) -> &'static str {
-    match mode {
-        MACRO_MODE_REPEAT => "repeat",
-        MACRO_MODE_ONCE => "once",
+pub fn macro_playback_name(playback: u8) -> &'static str {
+    match playback {
+        MACRO_PLAYBACK_ONCE => "once",
+        MACRO_PLAYBACK_REPEAT => "repeat",
+        MACRO_PLAYBACK_REPEAT_WHILE_PRESSED => "repeat while pressed",
+        MACRO_PLAYBACK_TOGGLE => "toggle",
+        MACRO_PLAYBACK_TOGGLE_HOLD => "toggle hold",
         _ => "unknown",
     }
 }
 
 /// Parse the packed macro records out of a macro data block. `[EXPERIMENTAL]`.
 ///
-/// A record is `0x77 | mode u8 | id u16 LE | flags u16 LE | interval u16 LE` followed by actions up
-/// to the next record marker or the zero run that pads the block: press
-/// `0x02 | key u8 | 0x01 0x01 | word u16 LE | ms u16 LE`, release `0x02 | key u8 | 0x01 0x00`, delay
-/// `0x04 | 0x00 | ms u16 LE`.
+/// The grammar is the one of [`crate::devices::keyboards::macros`]: a record is
+/// `0x77 | playback u8 | events u16 LE | flags u16 LE | delay u16 LE` followed by that many events
+/// of four bytes.
 ///
 /// Returns the records in list order and a note when the block does not parse cleanly; an all-zero
 /// block (the usual case, GG leaves it empty) yields no records and no note.
-///
-/// TODO: At the moment this only decodes the five most recent macros, but the keyboard evidently has
-/// more recorded somewhere.
 #[must_use]
 pub fn decode_macros(data: &[u8], offset: usize, len: usize) -> (Vec<OnboardMacro>, Option<String>) {
     let start = offset.min(data.len());
     let end = (offset + len).min(data.len());
     let block = &data[start..end];
-    let mut records: Vec<OnboardMacro> = Vec::new();
-    let mut at = 0usize;
-    let mut zeros = 0usize;
-    while at < block.len() {
-        // A zero run is an empty binding group: GG leaves the records packed at the start of the block
-        // and the scan walks on to the next marker, because a binding can name a record past every gap
-        // in front of it (`some_rebounds.json` binds indices up to 117 in a block whose first records sit
-        // in its first 108 bytes).
-        if block[at] == 0 {
-            zeros += 1;
-            at += 1;
-            continue;
-        }
-        if block[at] != MACRO_RECORD_MARKER {
-            return (
-                records,
-                Some(format!(
-                    "record at +{at} starts with 0x{:02X}, not the marker 0x77 ({zeros} zero bytes skipped so far)",
-                    block[at]
-                )),
-            );
-        }
-        if at + MACRO_HEADER_LEN > block.len() {
-            return (records, Some(format!("record header at +{at} runs past the block end")));
-        }
-        let mode = block[at + 1];
-        let id = u16::from_le_bytes([block[at + 2], block[at + 3]]);
-        let flags = u16::from_le_bytes([block[at + 4], block[at + 5]]);
-        let interval_ms = u16::from_le_bytes([block[at + 6], block[at + 7]]);
-        let mut actions: Vec<MacroAction> = Vec::new();
-        let mut pos = at + MACRO_HEADER_LEN;
-        let broken = loop {
-            // Reaching the block end after a whole action is a normal end: the block is zero padded
-            // only behind the last record, and a read image can stop right on the record's last byte.
-            let Some(&byte) = block.get(pos) else { break None };
-            if byte == 0 || byte == MACRO_RECORD_MARKER {
-                break None;
-            }
-            if byte == MACRO_ACTION_KEY {
-                let shape = block.get(pos + 2).copied();
-                let flag = block.get(pos + 3).copied();
-                match (shape, flag) {
-                    (None, _) | (_, None) => {
-                        break Some(format!(
-                            "key action at +{pos} is cut by the block end: {} bytes left, a key action needs at least {MACRO_RELEASE_LEN}",
-                            block.len() - pos
-                        ));
-                    }
-                    (Some(0x01), Some(0x01)) => {
-                        if pos + MACRO_PRESS_LEN > block.len() {
-                            break Some("press action runs past the block end".to_string());
-                        }
-                        actions.push(MacroAction {
-                            kind: "press",
-                            key: Some(block[pos + 1]),
-                            word: Some(u16::from_le_bytes([block[pos + 4], block[pos + 5]])),
-                            ms: Some(u16::from_le_bytes([block[pos + 6], block[pos + 7]])),
-                        });
-                        pos += MACRO_PRESS_LEN;
-                    }
-                    (Some(0x01), Some(0x00)) => {
-                        actions.push(MacroAction {
-                            kind: "release",
-                            key: Some(block[pos + 1]),
-                            word: None,
-                            ms: None,
-                        });
-                        pos += MACRO_RELEASE_LEN;
-                    }
-                    (Some(0x01), other) => {
-                        break Some(format!(
-                            "key action at +{pos} has flag {other:?}, not 0x01 (press) or 0x00 (release)"
-                        ));
-                    }
-                    (other, _) => {
-                        break Some(format!(
-                            "key action at +{pos} has 0x{:02X} where 0x01 is expected",
-                            other.unwrap_or(0)
-                        ));
-                    }
-                }
-            } else if byte == MACRO_ACTION_DELAY {
-                if pos + MACRO_DELAY_LEN > block.len() {
-                    break Some("delay action runs past the block end".to_string());
-                }
-                actions.push(MacroAction {
-                    kind: "delay",
-                    key: None,
-                    word: None,
-                    ms: Some(u16::from_le_bytes([block[pos + 2], block[pos + 3]])),
-                });
-                pos += MACRO_DELAY_LEN;
-            } else {
-                break Some(format!("unknown action byte 0x{byte:02X} at +{pos}"));
-            }
-        };
-        let record_bytes = pos - at;
-        let ordinal = records.len();
+    let (decoded, note) = crate::devices::keyboards::macros::decode_block(block);
+    let mut records = Vec::with_capacity(decoded.len());
+    for (ordinal, entry) in decoded.iter().enumerate() {
+        let bytes = entry.record.to_bytes();
         records.push(OnboardMacro {
-            index: ordinal * MACRO_INDEX_STRIDE,
+            index: usize::from(entry.index()),
             ordinal,
-            offset: start + at,
-            mode,
-            mode_name: macro_mode_name(mode),
-            id,
-            flags,
-            interval_ms,
-            record_bytes,
-            action_count: actions.len(),
-            actions,
-            raw: hex_of(&block[at..pos]),
+            offset: start + entry.offset,
+            playback: entry.record.playback,
+            playback_name: macro_playback_name(entry.record.playback),
+            flags: entry.record.flags,
+            delay_ms: entry.record.delay_ms,
+            record_bytes: bytes.len(),
+            event_count: entry.record.events.len(),
+            events: entry.record.events.clone(),
+            raw: hex_of(&bytes),
         });
-        if let Some(reason) = broken {
-            return (records, Some(reason));
-        }
-        at = pos;
     }
-    (records, None)
+    (records, note)
 }
 
 /// Decoded on-board profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OnboardProfile {
+    /// Read-only schema F extensions, absent from the legacy Apex 7 report.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub pro: Option<crate::devices::keyboards::apex_pro::gen3::schema_f::ProSettings>,
     /// Product ID of the keyboard these bytes were read from, stamped by the read. Absent for a decode of a
     /// file: bytes alone name no keyboard. Together with [`OnboardProfile::product`] and
     /// [`OnboardProfile::firmware`] these are the record's first fields - the keyboard first, its profile
@@ -1282,7 +1431,7 @@ pub struct OnboardProfile {
     /// write sends back exactly the bytes a read produced. Its form is confirmed on a `0x1612` keyboard: a 128 x
     /// 40 monochrome bitmap, 8 px per byte, 16 bytes per row, bit 7 of a byte the left pixel - the image GG
     /// paints on the panel was decoded to bytes and read back as this block, and writing them back paints that
-    /// picture. `tools/profile-gui` does that conversion (draw, Clear / Invert, PNG export); nothing in this
+    /// picture. the profile editor (`opengg gui`) does that conversion (draw, Clear / Invert, PNG export); nothing in this
     /// codec rasterises.
     pub oled: MacroSummary,
     /// Rapid Tap block, schema [`SCHEMA_B`] only.
@@ -1297,7 +1446,7 @@ pub struct OnboardProfile {
     pub macros: Vec<OnboardMacro>,
     /// Why the macro block did not parse cleanly, `None` when it did. A note says the parsed record list
     /// in [`Self::macros`] is incomplete; it does not stop a write of a report that carries the block's
-    /// bytes. `ssgg` has seen real GG blocks whose bytes its grammar rejects.
+    /// bytes. `opengg` has seen real GG blocks whose bytes its grammar rejects.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub macro_note: Option<String>,
     /// 16-byte profile GUID, hex.
@@ -1407,7 +1556,14 @@ pub const GUID_OFFSET_B: usize = MACRO_OFFSET_B + MACRO_DATA_LEN;
 /// Offset of the GUID block for a schema word; any other schema reads it where schema B puts it.
 #[must_use]
 pub fn guid_offset_for_schema(schema: u16) -> usize {
-    if schema == SCHEMA_B {
+    guid_offset_for_layout(LegacyLayout::Apex7, schema)
+}
+
+/// Offset of the GUID block of a layout: the Apex 7 moves it behind the Rapid Tap block in schema B,
+/// the Apex Pro family keeps it where schema A puts it.
+#[must_use]
+pub fn guid_offset_for_layout(layout: LegacyLayout, schema: u16) -> usize {
+    if layout.has_rapid_tap(schema) {
         GUID_OFFSET_B
     } else {
         GUID_OFFSET_A
@@ -1417,6 +1573,10 @@ pub fn guid_offset_for_schema(schema: u16) -> usize {
 /// GG's `device-offset-lookup-table`, inverted: mapping slot → HID usage code, `0xFF` = the device
 /// has no key in that slot. Slots 120..127 belong to the `0xF1..0xF8` function codes, which are not
 /// keys; they carry the wheel and media bindings of the profile.
+///
+/// The table of the Apex 7 is the one of `base_apex_legacy`, read out of GG's own device specification
+/// and carried by [`crate::devices::keyboards::protocol::macho::key_tables`]. The captures of the Apex 7 agree with it byte for byte, which
+/// the assertion below keeps true.
 pub const OFFSET_TO_HID: [u8; BUTTON_MAPPING_COUNT] = [
     41, 53, 43, 57, 225, 224, 255, 255, 58, 30, 20, 4, 100, 227, 72, 97, 59, 31, 26, 22, 29, 226, 74, 87, 60, 32, 8, 7,
     27, 255, 75, 92, 61, 33, 21, 9, 6, 139, 83, 93, 62, 34, 23, 10, 25, 44, 84, 94, 63, 35, 28, 11, 5, 138, 85, 133,
@@ -1446,6 +1606,24 @@ pub const HID_TO_OFFSET: [u8; 256] = [
 #[must_use]
 pub fn offset_to_hid(offset: usize) -> Option<u8> {
     OFFSET_TO_HID.get(offset).copied().filter(|&hid| hid != 0xFF)
+}
+
+/// The table of the Apex 7 and GG's own table for it are the same table.
+const _: () = assert!(same_table(
+    &OFFSET_TO_HID,
+    &crate::devices::keyboards::protocol::macho::key_tables::SLOTS_1612
+));
+
+/// Whether two key tables are the same, in a constant context.
+const fn same_table(left: &[u8; BUTTON_MAPPING_COUNT], right: &[u8; BUTTON_MAPPING_COUNT]) -> bool {
+    let mut index = 0;
+    while index < BUTTON_MAPPING_COUNT {
+        if left[index] != right[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 /// The mapping slot a key belongs to (`None` for keys the profile does not bind, e.g. `0x65` Select).
@@ -1526,7 +1704,7 @@ fn summary_of(data: &[u8], offset: usize, len: usize) -> MacroSummary {
 }
 
 /// Summary plus the full block bytes: the OLED block is a bitmap, not a blob to summarise.
-fn summary_of_bytes(data: &[u8], offset: usize, len: usize) -> MacroSummary {
+pub(in crate::devices::keyboards) fn summary_of_bytes(data: &[u8], offset: usize, len: usize) -> MacroSummary {
     let mut summary = summary_of(data, offset, len);
     let start = offset.min(data.len());
     let end = (offset + len).min(data.len());
@@ -1572,7 +1750,7 @@ fn key_table(data: &[u8], at: usize, count: usize) -> Result<Vec<KeyMapping>> {
         .collect()
 }
 
-fn color(data: &[u8], at: usize) -> Result<Color> {
+pub(in crate::devices::keyboards) fn color(data: &[u8], at: usize) -> Result<Color> {
     if at + 3 > data.len() {
         return Err(Error::Profile(format!(
             "colour at {at} needs 3 bytes, the payload has {}",
@@ -1591,8 +1769,19 @@ fn color(data: &[u8], at: usize) -> Result<Color> {
 /// `data` must be a whole payload: [`PAYLOAD_LEN_A`] for schema [`SCHEMA_A`] or [`PAYLOAD_LEN_B`] for
 /// schema [`SCHEMA_B`]. A shorter buffer is rejected rather than decoded into partial fields.
 pub fn decode(data: &[u8]) -> Result<OnboardProfile> {
+    decode_with(data, LegacyLayout::Apex7)
+}
+
+/// Decode a profile payload of a legacy layout.
+///
+/// Pro data is dispatched to the dedicated, CRC-checked schema F decoder. It must never
+/// pass through this function's legacy Apex 7 offsets.
+pub fn decode_with(data: &[u8], layout: LegacyLayout) -> Result<OnboardProfile> {
+    if layout == LegacyLayout::Pro {
+        return crate::devices::keyboards::apex_pro::gen3::schema_f::decode(data);
+    }
     let schema = schema_of(data);
-    let expected = payload_len_for_schema(schema)?;
+    let expected = layout.payload_len(schema)?;
     if data.len() < expected {
         return Err(Error::Profile(format!(
             "payload is {} bytes, schema 0x{schema:04X} needs {expected}",
@@ -1618,7 +1807,7 @@ pub fn decode(data: &[u8]) -> Result<OnboardProfile> {
         idle_timeout_ms: u32::from_le_bytes([data[l + 53], data[l + 54], data[l + 55], data[l + 56]]),
     };
 
-    let schema_b = schema == SCHEMA_B;
+    let schema_b = layout.has_rapid_tap(schema);
     let rapid_tap = schema_b.then(|| RapidTap {
         enable: data[RAPID_TAP_ENABLE_OFFSET],
         pairs: (0..10)
@@ -1636,7 +1825,7 @@ pub fn decode(data: &[u8]) -> Result<OnboardProfile> {
     });
 
     let macro_offset = if schema_b { MACRO_OFFSET_B } else { MACRO_OFFSET_A };
-    let guid_offset = guid_offset_for_schema(schema);
+    let guid_offset = guid_offset_for_layout(layout, schema);
     // The checksum word is the last four bytes of the schema's payload, not of the image: a read
     // image is padded out to whole resource buffers behind it.
     let crc_offset = checksum_offset(expected);
@@ -1650,6 +1839,7 @@ pub fn decode(data: &[u8]) -> Result<OnboardProfile> {
     ]);
 
     Ok(OnboardProfile {
+        pro: None,
         // A decode of bytes names no keyboard; the read stamps the identity fields from the device it ran on.
         product_id: None,
         product: None,
@@ -1658,8 +1848,8 @@ pub fn decode(data: &[u8]) -> Result<OnboardProfile> {
         schema,
         schema_name: match schema {
             SCHEMA_A => "a".to_string(),
-            SCHEMA_B => "b".to_string(),
-            _ => "unknown".to_string(),
+            SCHEMA_B if layout == LegacyLayout::Apex7 => "b".to_string(),
+            other => format!("0x{other:04X}"),
         },
         name,
         name_hex: hex_of(&raw_name[..name_end]),
@@ -1967,11 +2157,24 @@ fn write_block(
 /// records the decoder could not walk cannot be written back), when Rapid Tap does not match the
 /// schema, or when the tables are not in payload order.
 pub fn encode_json(text: &str) -> Result<Vec<u8>> {
+    encode_json_with(text, LegacyLayout::Apex7)
+}
+
+/// Write a decode report JSON back into payload bytes, for a legacy layout.
+///
+/// Only the Apex 7 encoder is supported. The `Pro` arm refuses before parsing JSON:
+/// schema F has a read-only decoder, not an encoder or a write authorization.
+pub fn encode_json_with(text: &str, layout: LegacyLayout) -> Result<Vec<u8>> {
+    if layout == LegacyLayout::Pro {
+        return Err(Error::Profile(
+            "Apex Pro encoding is disabled; schema F decoder is read-only".to_string(),
+        ));
+    }
     let profile: JsonProfile = serde_json::from_str(text).map_err(|e| Error::Profile(format!("profile JSON: {e}")))?;
-    let len = payload_len_for_schema(profile.schema)?;
-    let schema_b = profile.schema == SCHEMA_B;
+    let len = layout.payload_len(profile.schema)?;
+    let schema_b = layout.has_rapid_tap(profile.schema);
     let macro_offset = if schema_b { MACRO_OFFSET_B } else { MACRO_OFFSET_A };
-    let guid_offset = guid_offset_for_schema(profile.schema);
+    let guid_offset = guid_offset_for_layout(layout, profile.schema);
     let mut data = vec![0u8; len];
     data[..2].copy_from_slice(&profile.schema.to_le_bytes());
 
@@ -2130,7 +2333,7 @@ fn encode_macro_records(profile: &JsonProfile, macro_offset: usize, data: &mut [
     if let Some(note) = &profile.macro_note {
         return Err(Error::Profile(format!(
             "the macro block did not parse ({note}) and the JSON carries no macro_data.bytes_hex, so its \
-             bytes cannot be written back - read the profile with `ssgg onboard read` and write that report"
+             bytes cannot be written back - read the profile with `opengg onboard read` and write that report"
         )));
     }
     let mut written = 0usize;
@@ -2158,8 +2361,8 @@ fn encode_macro_records(profile: &JsonProfile, macro_offset: usize, data: &mut [
     Ok(())
 }
 
-/// The Apex 7 on-board profile codec: what `ssgg onboard` does with the bytes of this payload layout, with
-/// no device involved. `apex_7.rs` is what moves them on a keyboard.
+/// The Apex 7 on-board profile codec: what `opengg onboard` does with the bytes of this payload layout, with
+/// no device involved. `apex_7/mod.rs` is what moves them on a keyboard.
 ///
 /// Registered in [`onboard::codecs`](crate::devices::keyboards::onboard::codecs) and handed out by
 /// [`Apex7::onboard_codec`](crate::devices::keyboards::apex_7::Apex7). The report shape this codec carries is
@@ -2215,19 +2418,15 @@ impl OnboardProfileCodec for Apex7Onboard {
     /// GG's config number to the slot behind it; the family owns the numbering because the slots it
     /// numbers are the family's.
     fn slot_for_config(&self, config: u8) -> Result<u8> {
-        let Some(slot) = config.checked_sub(1) else {
-            return Err(Error::InvalidConfig(format!(
-                "config {config} is not a config number: use 1-{} (GG's Config 1 .. Config {})",
-                self.config_count(),
-                self.config_count()
-            )));
-        };
-        validate_profile(slot)?;
-        Ok(slot)
+        slot_for_config(config, self.config_count())
     }
 
     fn knows_schema(&self, schema: u16) -> bool {
         matches!(schema, SCHEMA_A | SCHEMA_B)
+    }
+
+    fn payload_len(&self, schema: u16) -> Result<usize> {
+        LegacyLayout::Apex7.payload_len(schema)
     }
 
     fn mapping_len(&self) -> usize {
@@ -2279,9 +2478,120 @@ impl OnboardProfileCodec for Apex7Onboard {
     }
 }
 
+/// The Apex Pro family's on-board profile codec: the legacy platform's frames with a Pro payload.
+///
+/// The Apex Pro family (the Apex Pro, the Apex Pro TKL, the Apex Pro 2024 and their 2024 siblings)
+/// names the payload layout with the schema word: `0x000A` is 11,788 bytes, `0x000B`/`0x000C` are
+/// 12,348, `0x000D`/`0x000E` are 12,508 and `0x000F` is 12,560 (`base_apex_pro.lisp`). It does
+/// **not** share the Apex 7's 11,648-byte layout. The frames are the ones of `base_apex_legacy`,
+/// the same the Apex 7 speaks; the payload is not.
+///
+/// Writes stay blocked. The `0x000F` constants in this module
+/// ([`APEX_PRO_2024_CHECKSUM_OFFSET`], [`APEX_PRO_2024_PAYLOAD_LEN`]) describe the observed image
+/// for verification. The Apex Pro 2024 read uses thirteen raw pulls and dispatches schema F
+/// to `apex_pro_schema_f`; schema A..E decoding and all Pro encoding remain unsupported.
+pub struct ApexProOnboard;
+impl OnboardProfileCodec for ApexProOnboard {
+    fn family_name(&self) -> &'static str {
+        "Apex Pro"
+    }
+
+    /// Profile writes are blocked until an Apex Pro payload written by this crate has been read back
+    /// safely. A `0x000F` profile sent to an Apex Pro 2024 caused random keyboard input on hardware;
+    /// sharing the legacy transfer frames does not prove that the reconstructed payload is safe.
+    fn write_plan(&self, _profile: u8, payload: &[u8]) -> Result<OnboardWritePlan> {
+        Err(Error::Profile(format!(
+            "refusing to write Apex Pro profile schema 0x{:04X}: on-board profile writes are disabled after an unsafe hardware result",
+            schema_of(payload)
+        )))
+    }
+
+    fn config_count(&self) -> u8 {
+        MAX_PROFILE_INDEX + 1
+    }
+
+    /// GG's config number to the slot behind it; the family owns the numbering because the slots it
+    /// numbers are the family's.
+    fn slot_for_config(&self, config: u8) -> Result<u8> {
+        slot_for_config(config, self.config_count())
+    }
+
+    fn knows_schema(&self, schema: u16) -> bool {
+        PRO_SCHEMAS.contains(&schema)
+    }
+
+    fn payload_len(&self, schema: u16) -> Result<usize> {
+        LegacyLayout::Pro.payload_len(schema)
+    }
+
+    fn mapping_len(&self) -> usize {
+        KEY_MAPPING_LEN
+    }
+
+    fn decode(&self, data: &[u8]) -> Result<OnboardProfile> {
+        decode_with(data, LegacyLayout::Pro)
+    }
+
+    fn encode_json(&self, text: &str) -> Result<Vec<u8>> {
+        encode_json_with(text, LegacyLayout::Pro)
+    }
+
+    fn profile_json(&self, profile: &OnboardProfile) -> Result<String> {
+        profile_json(profile)
+    }
+
+    fn image_json(&self, image: &ProfileImage) -> Result<String> {
+        to_json(image)
+    }
+
+    fn dump_name(&self, data: &[u8], config: u8) -> String {
+        profile_dump_name(&profile_name(data), config)
+    }
+
+    fn summary_line(&self, profile: &OnboardProfile) -> String {
+        summary_line(profile)
+    }
+
+    fn hex(&self, data: &[u8], from: usize, to: usize) -> String {
+        hex_dump(data, from, to)
+    }
+
+    fn diff(&self, a: &ProfileImage, b: &ProfileImage) -> Option<usize> {
+        image_diff(a, b)
+    }
+
+    fn image_lines(&self, image: &ProfileImage, label: &str) -> Vec<String> {
+        image_lines_with(image, label, LegacyLayout::Pro)
+    }
+
+    fn profile_lines(&self, profile: &OnboardProfile) -> Vec<String> {
+        profile_lines(profile)
+    }
+
+    fn check_lines(&self, encoded: &[u8], reference: &[u8], path: &str) -> Vec<String> {
+        check_lines(encoded, reference, path)
+    }
+}
+
+/// GG's config number to the slot behind it, for a family with that many slots.
+fn slot_for_config(config: u8, count: u8) -> Result<u8> {
+    let Some(slot) = config.checked_sub(1) else {
+        return Err(Error::InvalidConfig(format!(
+            "config {config} is not a config number: use 1-{count} (GG's Config 1 .. Config {count})"
+        )));
+    };
+    validate_profile(slot)?;
+    Ok(slot)
+}
+
 /// One read image as the lines the CLI prints: the bytes it collected, the firmware poll answer, the
 /// transfer record, then the decoded profile (or the decode's own failure).
 fn image_lines(image: &ProfileImage, label: &str) -> Vec<String> {
+    image_lines_with(image, label, LegacyLayout::Apex7)
+}
+
+/// One read image as the lines the CLI prints, for a legacy layout.
+fn image_lines_with(image: &ProfileImage, label: &str, layout: LegacyLayout) -> Vec<String> {
     let mut lines = vec![
         format!("read {} profile bytes from {label}", image.data.len()),
         match (image.product_id, image.product.as_deref()) {
@@ -2308,12 +2618,17 @@ fn image_lines(image: &ProfileImage, label: &str) -> Vec<String> {
             image.stats.header_mismatches, image.stats.zero_reads, image.stats.zero_chunks, image.stats.garbage_reads
         ),
     ];
-    match decode(&image.data) {
-        Ok(profile) => lines.extend(profile_lines(&profile)),
-        Err(e) => lines.push(format!("decode: {e}")),
-    }
+    lines.extend(decode_lines(image, layout));
     lines.push(String::new());
     lines
+}
+
+/// The lines of a decode that failed, or the profile it decoded.
+fn decode_lines(image: &ProfileImage, layout: LegacyLayout) -> Vec<String> {
+    match decode_with(&image.data, layout) {
+        Ok(profile) => profile_lines(&profile),
+        Err(e) => vec![format!("decode: {e}")],
+    }
 }
 
 /// A decoded profile as the lines the CLI prints. The `[EXPERIMENTAL]` labels are on the blocks whose
@@ -2402,24 +2717,15 @@ fn profile_lines(profile: &OnboardProfile) -> Vec<String> {
 /// The record index is the third code byte of the binding, so an index past the record list is a macro
 /// that was deleted with its binding left behind on the keyboard.
 fn macro_lines(profile: &OnboardProfile) -> Vec<String> {
-    fn actions_line(actions: &[MacroAction]) -> String {
-        actions
+    fn events_line(events: &[MacroEvent]) -> String {
+        events
             .iter()
-            .map(|action| match action.kind {
-                "press" => format!(
-                    "press {} for {} ms",
-                    action
-                        .key
-                        .map_or_else(|| "key ?".to_string(), |key| format!("key 0x{key:02X}")),
-                    action.ms.unwrap_or(0)
-                ),
-                "release" => format!(
-                    "release {}",
-                    action
-                        .key
-                        .map_or_else(|| "key ?".to_string(), |key| format!("key 0x{key:02X}"))
-                ),
-                _ => format!("delay {} ms", action.ms.unwrap_or(0)),
+            .map(|event| match event {
+                MacroEvent::Key { key, down } => {
+                    format!("{} key 0x{key:02X}", if *down { "press" } else { "release" })
+                }
+                MacroEvent::Wait { ms } => format!("wait {ms} ms"),
+                MacroEvent::Other { bytes } => format!("event 0x{:02X}", bytes[0]),
             })
             .collect::<Vec<_>>()
             .join(" > ")
@@ -2442,49 +2748,47 @@ fn macro_lines(profile: &OnboardProfile) -> Vec<String> {
         .max()
         .unwrap_or(profile.macro_data.offset);
     let mut lines = vec![format!(
-        "  macro records [EXPERIMENTAL]: {} record(s) in the block from {} - a binding carries its record's ordinal times {}, so the block is walked to its end for the records a binding can name (last record ends at {})",
+        "  macro records [EXPERIMENTAL]: {} record(s) in the block from {} - a binding carries the offset of its record in four-byte units, so the block is walked to its end for the records a binding can name (last record ends at {})",
         profile.macros.len(),
         profile.macro_data.offset,
-        MACRO_INDEX_STRIDE,
         content_end
     )];
     for rec in &profile.macros {
         lines.push(format!(
-            "    record {} (ordinal {}, bound by indices {}..{}): {} (mode 0x{:02X}), id {}, interval {} ms, {} action(s), {} bytes at {}",
+            "    record {} (ordinal {}): {} (playback 0x{:02X}), delay {} ms, {} event(s), {} bytes at {}",
             rec.index,
             rec.ordinal,
-            rec.index,
-            rec.index + MACRO_INDEX_STRIDE - 1,
-            rec.mode_name,
-            rec.mode,
-            rec.id,
-            rec.interval_ms,
-            rec.action_count,
+            rec.playback_name,
+            rec.playback,
+            rec.delay_ms,
+            rec.event_count,
             rec.record_bytes,
             rec.offset
         ));
-        lines.push(format!("      keys: {}", actions_line(&rec.actions)));
+        lines.push(format!("      keys: {}", events_line(&rec.events)));
         lines.push(format!("      raw:  {}", rec.raw));
     }
     for (offset, entry) in profile.button_meta_mappings.iter().enumerate() {
         let Some(index) = entry.macro_index else { continue };
-        let ordinal = usize::from(index) / MACRO_INDEX_STRIDE;
-        match profile.macros.iter().find(|rec| rec.ordinal == ordinal) {
+        match profile
+            .macros
+            .iter()
+            .find(|rec| rec.index == usize::from(index) || (rec.index..rec.index + rec.record_bytes / 4).contains(&usize::from(index)))
+        {
             Some(rec) => lines.push(format!(
                 "    bound at META mapping {}: index {} -> record {} (ordinal {}) - {} every {} ms: {}",
                 offset,
                 index,
                 rec.index,
                 rec.ordinal,
-                rec.mode_name,
-                rec.interval_ms,
-                actions_line(&rec.actions)
+                rec.playback_name,
+                rec.delay_ms,
+                events_line(&rec.events)
             )),
             None => lines.push(format!(
-                "    bound at META mapping {}: index {} -> ordinal {}, past the {} record(s) the block holds - deleted macro, the record is gone and the binding is left behind",
+                "    bound at META mapping {}: index {} -> past the {} record(s) the block holds - deleted macro, the record is gone and the binding is left behind",
                 offset,
                 index,
-                ordinal,
                 profile.macros.len()
             )),
         }
@@ -2492,7 +2796,7 @@ fn macro_lines(profile: &OnboardProfile) -> Vec<String> {
     lines
 }
 
-/// What `ssgg onboard encode --check` says about encoded bytes against a profile file. A read image is
+/// What `opengg onboard encode --check` says about encoded bytes against a profile file. A read image is
 /// longer than the payload it carries (the pulls fill whole 1024-byte buffers), so the comparison runs
 /// over the payload and the bytes behind it are reported as what they are: device buffer content, not
 /// profile bytes. In the read of slot 3 those 592 bytes behind the 11,696-byte payload are 80
@@ -2522,11 +2826,49 @@ fn check_lines(encoded: &[u8], reference: &[u8], path: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A real schema F must never be decoded using the old synthetic legacy-length fallback.
+    #[test]
+    fn the_apex_pro_codec_refuses_a_legacy_length_schema_f_payload() {
+        // Sintetico: schema 0x000F alla lunghezza legacy, non il layout reale del Pro.
+        let schema: u16 = 0x000F;
+        let mut data = vec![0u8; PAYLOAD_LEN_A];
+        data[0..2].copy_from_slice(&schema.to_le_bytes());
+        data[NAME_OFFSET..NAME_OFFSET + 4].copy_from_slice(b"Pro7");
+        data[META_TOGGLE_HID_OFFSET] = 0xF0;
+        data[LIGHTING_OFFSET + 6] = 0xFF;
+        // Nel fallback legacy il blocco macro sta dietro l'OLED.
+        let macro_offset = MACRO_OFFSET_A;
+        data[macro_offset] = 0x01;
+        // Il checksum e' l'ultima parola del payload del fallback.
+        let crc_offset = checksum_offset(PAYLOAD_LEN_A);
+        let crc = compute_checksum(&data[..crc_offset]);
+        data[crc_offset..crc_offset + 4].copy_from_slice(&crc.to_le_bytes());
+
+        let codec = ApexProOnboard;
+        assert!(codec.knows_schema(schema));
+        assert_eq!(
+            codec.payload_len(schema).expect("the length"),
+            APEX_PRO_2024_PAYLOAD_LEN
+        );
+        assert!(codec.decode(&data).is_err());
+        assert!(!Apex7Onboard.knows_schema(schema));
+        assert!(codec.encode_json("{}").is_err());
+    }
+
+    /// The codecs must not conflate Pro schemas with the Apex 7 layout.
+    #[test]
+    fn the_two_legacy_families_have_different_payloads() {
+        assert_eq!(Apex7Onboard.payload_len(SCHEMA_B).expect("the length"), PAYLOAD_LEN_B);
+        assert!(ApexProOnboard.payload_len(SCHEMA_B).is_err());
+        assert_eq!(ApexProOnboard.payload_len(0xF).expect("schema F length"), 12560);
+    }
+
     use super::*;
     use crate::devices::hid_reports::{
         CommandCode, HidCommand, HidDeviceType, ONBOARD_FEATURE_REPORT_SIZE, OnboardBufferReadCommand,
         OnboardPayloadPullCommand,
     };
+    use crate::devices::keyboards::macros::MacroRecord;
 
     /// The significant frame bytes a typed command serializes, behind its report-ID byte.
     fn frame_of<C: HidCommand>(command: C, frame_len: usize) -> Vec<u8> {
@@ -2538,22 +2880,35 @@ mod tests {
         buffer[1..frame_len + 1].to_vec()
     }
 
-    /// A macro data block of the measured shape: two packed records, 20 bytes then 116, marker `0x77`, then
-    /// the zero pad. The numbers and the keys here are **made up** - no bytes of a real profile
-    /// are kept in this file. What the fixture carries is the structure the decoder has to walk: no
-    /// stride, no length word, the second record starting at the next `0x77`, a press of 8 bytes
-    /// (`02 key 01 01 word u16 ms u16`), a release of 4 (`02 key 01 00`) and a delay of 4
-    /// (`04 00 ms u16`), the last action byte equal to the pad.
-    const SYNTH_MACRO_BLOCK: [u8; 136] = [
-        0x77, 0x04, 0x09, 0x00, 0x01, 0x01, 0x88, 0x13, 0x02, 0x04, 0x01, 0x01, 0x04, 0x00, 0x01, 0x00, 0x02, 0x04,
-        0x01, 0x00, 0x77, 0x01, 0x0B, 0x00, 0x01, 0x01, 0x0F, 0x00, 0x02, 0x1E, 0x01, 0x01, 0x04, 0x00, 0x0F, 0x00,
-        0x02, 0x1E, 0x01, 0x00, 0x04, 0x00, 0x0F, 0x00, 0x02, 0x1F, 0x01, 0x01, 0x04, 0x00, 0x0F, 0x00, 0x02, 0x1F,
-        0x01, 0x00, 0x04, 0x00, 0x0F, 0x00, 0x02, 0x1F, 0x01, 0x01, 0x04, 0x00, 0x0F, 0x00, 0x02, 0x1F, 0x01, 0x00,
-        0x04, 0x00, 0x0F, 0x00, 0x02, 0x1F, 0x01, 0x01, 0x04, 0x00, 0x0F, 0x00, 0x02, 0x1F, 0x01, 0x00, 0x04, 0x00,
-        0x0F, 0x00, 0x02, 0x1F, 0x01, 0x01, 0x04, 0x00, 0x0F, 0x00, 0x02, 0x1F, 0x01, 0x00, 0x04, 0x00, 0x0F, 0x00,
-        0x02, 0x1F, 0x01, 0x01, 0x04, 0x00, 0x0F, 0x00, 0x02, 0x1F, 0x01, 0x00, 0x04, 0x00, 0x0F, 0x00, 0x02, 0x20,
-        0x01, 0x01, 0x04, 0x00, 0x0F, 0x00, 0x02, 0x20, 0x01, 0x00,
-    ];
+    /// A macro data block of the measured shape: two packed records, 20 bytes then 36, the marker
+    /// `0x77`, then the zero pad. The numbers and the keys here are **made up** - no bytes of a real
+    /// profile are kept in this file. What the fixture carries is the structure the decoder has to
+    /// walk: no stride, no length word, the second record starting at the next record, and the number
+    /// of the events in the header of every record.
+    fn synth_macro_block() -> Vec<u8> {
+        let records = vec![
+            MacroRecord {
+                playback: MACRO_PLAYBACK_TOGGLE,
+                flags: crate::devices::keyboards::macros::MACRO_FLAGS,
+                delay_ms: 5000,
+                events: vec![
+                    MacroEvent::Key { key: 0x04, down: true },
+                    MacroEvent::Wait { ms: 1 },
+                    MacroEvent::Key { key: 0x04, down: false },
+                ],
+            },
+            MacroRecord::once(vec![
+                MacroEvent::Key { key: 0x1E, down: true },
+                MacroEvent::Wait { ms: 15 },
+                MacroEvent::Key { key: 0x1E, down: false },
+                MacroEvent::Key { key: 0x1F, down: true },
+                MacroEvent::Wait { ms: 15 },
+                MacroEvent::Key { key: 0x1F, down: false },
+                MacroEvent::Wait { ms: 15 },
+            ]),
+        ];
+        crate::devices::keyboards::macros::encode_default_block(&records).expect("the block")
+    }
 
     fn synthetic_payload(schema: u16) -> Vec<u8> {
         let len = payload_len_for_schema(schema).unwrap();
@@ -2585,12 +2940,13 @@ mod tests {
         } else {
             MACRO_OFFSET_A
         };
-        data[macro_offset..macro_offset + SYNTH_MACRO_BLOCK.len()].copy_from_slice(&SYNTH_MACRO_BLOCK);
-        // Four META-layer macro bindings, in the shape the measurement says GG writes:
-        // offset 114 carries 0 (record 0, the list holds it), offset 30 carries 7 and offset 31 carries
-        // 11 (both resolve to record 1, the group of MACRO_INDEX_STRIDE indices around 7), and offset 22
-        // carries 21 - ordinal 3, past the two records the block holds: the deleted-macro state, with no
-        // real profile behind it.
+        let macro_block = synth_macro_block();
+        data[macro_offset..macro_offset + macro_block.len()].copy_from_slice(&macro_block);
+        // Four META-layer macro bindings, in the shape the measurement says GG writes: the index of
+        // a binding is the offset of its record in the block, in four-byte units. Offset 114 carries 0
+        // (the first record), offsets 30 and 31 carry 7 and 11 (both inside the second record, which
+        // starts at 5), and offset 22 carries 21 - past the two records the block holds: the
+        // deleted-macro state, with no real profile behind it.
         data[BUTTON_META_MAPPINGS_OFFSET + 114 * KEY_MAPPING_LEN] = 0x71;
         data[BUTTON_META_MAPPINGS_OFFSET + 30 * KEY_MAPPING_LEN] = 0x71;
         data[BUTTON_META_MAPPINGS_OFFSET + 30 * KEY_MAPPING_LEN + 3] = 7;
@@ -2637,14 +2993,16 @@ mod tests {
         0x00, 0x03, 0x01, 0x01, 0x00, 0x00, 0x01, 0x0F, 0x00,
     ];
 
-    /// A real macro block the record grammar rejects: the write is not refused and nothing is invented -
-    /// the engine declares this block a `bytearray` (`lisp/apex_7.lisp:62, 101`), so the report ships its
-    /// bytes and the write sends them back verbatim.
+    /// The real macro block of GG parses into its five records; the filler the fixture puts behind them
+    /// is named, and the write is not refused and nothing is invented - the engine declares this block a
+    /// `bytearray` (`lisp/apex_7.lisp:62, 101`), so the report ships its bytes and the write sends them
+    /// back verbatim.
     #[test]
-    fn a_real_macro_block_the_grammar_rejects_writes_back_verbatim() {
+    fn a_real_macro_block_parses_into_its_records_and_writes_back_verbatim() {
         let mut data = synthetic_payload(SCHEMA_B);
         let at = MACRO_OFFSET_B;
-        data[at..at + SYNTH_MACRO_BLOCK.len()].fill(0);
+        let block = synth_macro_block();
+        data[at..at + block.len()].fill(0);
         data[at..at + GG_MACRO_BYTES.len()].copy_from_slice(&GG_MACRO_BYTES);
         let crc_offset = checksum_offset(data.len());
         let computed = compute_checksum(&data[..crc_offset]);
@@ -2656,13 +3014,35 @@ mod tests {
             .as_ref()
             .expect("the list stops at the byte that is not a marker");
         assert!(
-            note.contains("0x03") && note.contains("+109"),
+            note.contains("0x01") && note.contains("+114"),
             "the note names the byte and where it sits: {note}"
         );
         assert_eq!(
             profile.macros.len(),
             5,
             "the records before that byte are listed for display"
+        );
+        // The records of GG's own block: four of five events and the fifth of two.
+        assert_eq!(
+            profile.macros.iter().map(|rec| rec.record_bytes).collect::<Vec<_>>(),
+            vec![28, 28, 28, 16, 12],
+            "the walk follows the number of the events of every record"
+        );
+        assert_eq!(
+            profile.macros.iter().map(|rec| rec.index).collect::<Vec<_>>(),
+            vec![0, 7, 14, 21, 25],
+            "the index of a record is its offset in four-byte units"
+        );
+        assert_eq!(
+            profile.macros[0].events,
+            vec![
+                MacroEvent::Key { key: 0xE0, down: true },
+                MacroEvent::Key { key: 0x06, down: true },
+                MacroEvent::Wait { ms: 20 },
+                MacroEvent::Key { key: 0x06, down: false },
+                MacroEvent::Key { key: 0xE0, down: false },
+            ],
+            "GG's own macro: both keys go down, the macro waits, both keys come up"
         );
         let bytes_hex = profile
             .macro_data
@@ -2711,6 +3091,65 @@ mod tests {
         let mut bogus = good;
         bogus[..2].copy_from_slice(&0x0009u16.to_le_bytes());
         assert!(write_plan(0, &bogus).is_err());
+    }
+
+    #[test]
+    fn the_apex_pro_write_plan_is_blocked_after_the_unsafe_hardware_result() {
+        let mut payload = synthetic_payload(SCHEMA_A);
+        payload[..2].copy_from_slice(&0x000Fu16.to_le_bytes());
+        let crc_offset = checksum_offset(payload.len());
+        let checksum = compute_checksum(&payload[..crc_offset]);
+        payload[crc_offset..].copy_from_slice(&checksum.to_le_bytes());
+
+        let error = ApexProOnboard
+            .write_plan(0, &payload)
+            .expect_err("the unsafe write is blocked");
+        assert!(error.to_string().contains("disabled"));
+        assert!(
+            Apex7Onboard.write_plan(0, &payload).is_err(),
+            "the Apex 7 codec must not accept an Apex Pro schema revision"
+        );
+    }
+
+    #[test]
+    fn observed_apex_pro_2024_schema_f_geometry_matches_the_decoder() {
+        // Experimental geometry from two GG writes on PID 0x1640, firmware 4.16.8; synthetic data only.
+        let mut image = vec![0u8; PROFILE_REGION_BYTES];
+        image[..2].copy_from_slice(&0x000Fu16.to_le_bytes());
+        let observed_checksum_offset = 0x310c;
+        let checksum = compute_checksum(&image[..observed_checksum_offset]);
+        image[observed_checksum_offset..observed_checksum_offset + 4].copy_from_slice(&checksum.to_le_bytes());
+
+        assert_eq!(PROFILE_FILE_BYTES, 12_288);
+        assert!(
+            PROFILE_FILE_BYTES < observed_checksum_offset,
+            "the existing read geometry does not reach the observed checksum"
+        );
+
+        let decoded = ApexProOnboard
+            .decode(&image)
+            .expect("current decoder accepts the schema");
+        assert_eq!(decoded.payload_len, APEX_PRO_2024_PAYLOAD_LEN);
+        assert!(decoded.crc_ok);
+        assert_eq!(decoded.macro_data.offset, 2938);
+        assert!(
+            ApexProOnboard.write_plan(1, &image).is_err(),
+            "hardware writes remain blocked"
+        );
+    }
+
+    #[test]
+    fn apex_pro_2024_normal_binding_crc_delta_matches_gg_capture() {
+        // Experimental: GG's PID 0x1640 firmware 4.16.8 capture, Config 1, slash -> Print Screen.
+        // CRC XOR differences cancel the contents shared by the two profiles; no personal profile is needed.
+        let mut prefix = vec![0u8; 0x310c];
+        let key_code_offset = 85 + 101 * KEY_MAPPING_LEN + 1;
+        assert_eq!(key_code_offset, 0x24f);
+        prefix[key_code_offset] = 0x38;
+        let original = compute_checksum(&prefix);
+        prefix[key_code_offset] = 0x46;
+        let remapped = compute_checksum(&prefix);
+        assert_eq!(original ^ remapped, 0x194f_dc84 ^ 0x2458_a433);
     }
 
     /// The decoder reports the macro block as a summary plus the records it could walk. A block it
@@ -2960,6 +3399,163 @@ mod tests {
     }
 
     #[test]
+    fn an_extra_pull_is_retained_in_records_but_not_in_the_legacy_image() {
+        // A hypothetical 13th pull is not hardware evidence; this checks the existing assembler only.
+        let extra = record(PULLS_PER_FILE, |_| vec![0x5a; PAYLOAD_READ_LEN]);
+        let image = ProfileImage::assemble(0, vec![extra]).expect("assembles the records");
+        assert_eq!(image.data.len(), 12_288);
+        assert_eq!(image.chunks[0].reads[0].data[0], 0x5a);
+        assert!(image.data.iter().all(|&byte| byte == 0));
+        assert_eq!(image.stats.covered_len, 13_312);
+        assert!(image.stats.covered_len > image.data.len());
+    }
+
+    #[test]
+    fn raw_schema_f_backup_preserves_ff_prefix_at_pull_two_read_one() {
+        let mut bytes = vec![0; PROFILE_REGION_BYTES];
+        bytes[..2].copy_from_slice(&0xFu16.to_le_bytes());
+        let start = 2 * DEVICE_RESOURCE_BUFFER_LEN + PAYLOAD_READ_LEN;
+        bytes[start..start + PAYLOAD_READ_LEN].fill(0xFF);
+        let crc = compute_checksum(&bytes[..APEX_PRO_2024_CHECKSUM_OFFSET]);
+        bytes[APEX_PRO_2024_CHECKSUM_OFFSET..APEX_PRO_2024_CHECKSUM_OFFSET + 4].copy_from_slice(&crc.to_le_bytes());
+        let records: Vec<_> = (0..40)
+            .map(|chunk| {
+                record(chunk, |read| {
+                    let at = chunk * DEVICE_RESOURCE_BUFFER_LEN + read * PAYLOAD_READ_LEN;
+                    bytes[at..at + PAYLOAD_READ_LEN].to_vec()
+                })
+            })
+            .collect();
+        let raw = ProfileImage::assemble_raw_with_len(0, records.clone(), bytes.len()).expect("raw");
+        assert_eq!(raw.data, bytes);
+        raw.validate_raw_record_coverage().expect("complete raw coverage");
+        crate::devices::keyboards::backup::classify(&raw.data).expect("valid schema F CRC");
+        let legacy = ProfileImage::assemble_with_len(0, records, bytes.len()).expect("legacy");
+        assert!(
+            legacy.validate_raw_record_coverage().is_err(),
+            "altered assembly is still refused"
+        );
+        assert!(
+            crate::devices::keyboards::backup::classify(&legacy.data).is_err(),
+            "normalization breaks the CRC"
+        );
+        let mut truncated = raw.chunks.clone();
+        truncated[2].reads[1].data.pop();
+        let truncated = ProfileImage::assemble_raw_with_len(0, truncated, bytes.len()).expect("assembly");
+        assert!(
+            truncated.validate_raw_record_coverage().is_err(),
+            "short replies are still refused"
+        );
+        let mut altered = raw;
+        altered.data[start] ^= 1;
+        assert!(altered.validate_raw_record_coverage().is_err());
+    }
+
+    #[test]
+    fn explicit_assembly_length_keeps_an_extra_synthetic_pull() {
+        let records = (0..13)
+            .map(|chunk| record(chunk, |_| vec![if chunk == 12 { 0x5a } else { 0 }; PAYLOAD_READ_LEN]))
+            .collect();
+        let length = 13 * DEVICE_RESOURCE_BUFFER_LEN;
+        let image = ProfileImage::assemble_with_len(0, records, length).expect("assembles the records");
+        assert_eq!(image.data.len(), length);
+        assert!(image.data[..PROFILE_FILE_BYTES].iter().all(|&byte| byte == 0));
+        assert!(image.data[PROFILE_FILE_BYTES..].iter().all(|&byte| byte == 0x5a));
+        assert_eq!(image.stats.covered_len, length);
+        assert!(image.validate_record_coverage().is_ok());
+    }
+
+    #[test]
+    fn covered_length_does_not_prove_there_are_no_missing_pulls() {
+        let length = 13 * DEVICE_RESOURCE_BUFFER_LEN;
+        let records = (0..13)
+            .filter(|&chunk| chunk != 4)
+            .map(|chunk| record(chunk, |_| vec![0x5a; PAYLOAD_READ_LEN]))
+            .collect();
+        let image = ProfileImage::assemble_with_len(0, records, length).expect("assembles partial records");
+        assert_eq!(image.stats.covered_len, length);
+        assert_eq!(image.stats.chunks_read, 12);
+        assert!(image.validate_record_coverage().is_err());
+        let missing = 4 * DEVICE_RESOURCE_BUFFER_LEN;
+        assert!(
+            image.data[missing..missing + DEVICE_RESOURCE_BUFFER_LEN]
+                .iter()
+                .all(|&b| b == 0)
+        );
+    }
+
+    #[test]
+    fn coverage_check_rejects_short_garbage_and_duplicate_pulls() {
+        let length = 2 * DEVICE_RESOURCE_BUFFER_LEN;
+        let build = || {
+            (0..2)
+                .map(|i| record(i, |_| vec![0x5a; PAYLOAD_READ_LEN]))
+                .collect::<Vec<_>>()
+        };
+        let mut short = build();
+        short[0].reads[0].data.pop();
+        assert!(
+            ProfileImage::assemble_with_len(0, short, length)
+                .expect("assembles partial data")
+                .validate_record_coverage()
+                .is_err()
+        );
+        let mut garbage = build();
+        garbage[0].reads[0].all_ff = true;
+        assert!(
+            ProfileImage::assemble_with_len(0, garbage, length)
+                .expect("assembles garbage data")
+                .validate_record_coverage()
+                .is_err()
+        );
+        let mut duplicate = build();
+        duplicate[1] = duplicate[0].clone();
+        assert!(
+            ProfileImage::assemble_with_len(0, duplicate, length)
+                .expect("assembles duplicate data")
+                .validate_record_coverage()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn observed_2024_integrity_check_requires_identity_coverage_schema_and_crc() {
+        let length = 13 * DEVICE_RESOURCE_BUFFER_LEN;
+        let mut bytes = vec![0u8; length];
+        bytes[..2].copy_from_slice(&0x000fu16.to_le_bytes());
+        let crc_offset = 0x310c;
+        let checksum = compute_checksum(&bytes[..crc_offset]);
+        bytes[crc_offset..crc_offset + 4].copy_from_slice(&checksum.to_le_bytes());
+        let make_image = |data: &[u8]| {
+            let records = (0..13)
+                .map(|chunk| {
+                    record(chunk, |read| {
+                        let start = chunk * DEVICE_RESOURCE_BUFFER_LEN + read * PAYLOAD_READ_LEN;
+                        data[start..start + PAYLOAD_READ_LEN].to_vec()
+                    })
+                })
+                .collect();
+            let mut image = ProfileImage::assemble_with_len(0, records, length).expect("assembles synthetic data");
+            image.product_id = Some(crate::devices::product_ids::APEX_PRO_2024);
+            image.firmware = Some("4.16.8".to_string());
+            image
+        };
+        let image = make_image(&bytes);
+        assert!(image.validate_apex_pro_2024_observation().is_ok());
+        let mut unknown_firmware = image.clone();
+        unknown_firmware.firmware = None;
+        assert!(unknown_firmware.validate_apex_pro_2024_observation().is_err());
+        let mut partial = image.clone();
+        partial.chunks.remove(4);
+        assert!(partial.validate_apex_pro_2024_observation().is_err());
+        let mut wrong_schema = bytes.clone();
+        wrong_schema[0] = 0x0e;
+        assert!(make_image(&wrong_schema).validate_apex_pro_2024_observation().is_err());
+        bytes[100] ^= 1;
+        assert!(make_image(&bytes).validate_apex_pro_2024_observation().is_err());
+    }
+
+    #[test]
     fn assemble_scatters_reads_by_file_offset() {
         let records = (0..PULLS_PER_FILE)
             .map(|chunk| {
@@ -3052,7 +3648,7 @@ mod tests {
         assert_eq!(profile.macro_data.len, MACRO_DATA_LEN);
         assert_eq!(
             profile.macro_data.nonzero,
-            SYNTH_MACRO_BLOCK.iter().filter(|b| **b != 0).count()
+            synth_macro_block().iter().filter(|b| **b != 0).count()
         );
         assert!(profile.guid.starts_with("AB"), "{}", profile.guid);
         assert_eq!(profile.guid_padding, "00 00 00");
@@ -3295,7 +3891,7 @@ mod tests {
         assert_eq!(value["data_len"], PROFILE_FILE_BYTES);
     }
 
-    /// The dump format shared by `onboard read`, `onboard decode` and `tools/profile-gui`: the
+    /// The dump format shared by `onboard read`, `onboard decode` and the profile editor (`opengg gui`): the
     /// top-level keys in report order, and the keys of every nested object the GUI reads. Pinned
     /// because a renamed field silently drops data in the GUI and in any dump a user diffs.
     #[test]
@@ -3386,22 +3982,21 @@ mod tests {
         assert_eq!(
             keys_of(&value["macros"]),
             [
-                "action_count",
-                "actions",
+                "delay_ms",
+                "event_count",
+                "events",
                 "flags",
-                "id",
                 "index",
-                "interval_ms",
-                "mode",
-                "mode_name",
                 "offset",
                 "ordinal",
+                "playback",
+                "playback_name",
                 "raw",
                 "record_bytes",
             ],
             "the packed macro records the GUI reads"
         );
-        assert_eq!(keys_of(&value["macros"][0]["actions"]), ["key", "kind", "ms", "word"]);
+        assert_eq!(keys_of(&value["macros"][0]["events"][0]), ["down", "key", "kind"]);
         assert_eq!(
             keys_of(&value["oled"]),
             ["bytes_hex", "fnv1a_64", "head", "len", "nonzero", "offset"]
@@ -3483,74 +4078,68 @@ mod tests {
     }
 
     #[test]
-    fn hex_dump_is_offsetted() {
-        let data = synthetic_payload(SCHEMA_A);
-        let dump = hex_dump(&data, 0, 32);
-        let lines: Vec<&str> = dump.lines().collect();
-        assert_eq!(lines.len(), 2);
-        assert!(lines[0].starts_with("000000  0A 00 50 72 6F"), "{}", lines[0]);
-        assert!(lines[1].starts_with("000010  "), "{}", lines[1]);
-        assert!(hex_dump(&data, 10, 5).is_empty(), "an inverted range dumps nothing");
-    }
-
-    #[test]
     fn a_packed_macro_block_parses_into_its_two_records() {
+        let block = synth_macro_block();
         let mut data = vec![0u8; MACRO_DATA_LEN];
-        data[..SYNTH_MACRO_BLOCK.len()].copy_from_slice(&SYNTH_MACRO_BLOCK);
+        data[..block.len()].copy_from_slice(&block);
         let (macros, note) = decode_macros(&data, 0, data.len());
-        assert_eq!(note, None, "136 bytes of records then the zero pad must parse clean");
+        assert_eq!(note, None, "the records then the zero pad must parse clean");
         assert_eq!(macros.len(), 2);
-        let repeat = &macros[0];
+        let toggle = &macros[0];
         assert_eq!(
             (
-                repeat.offset,
-                repeat.index,
-                repeat.ordinal,
-                repeat.mode,
-                repeat.id,
-                repeat.flags
+                toggle.offset,
+                toggle.index,
+                toggle.ordinal,
+                toggle.playback,
+                toggle.flags
             ),
-            (0, 0, 0, 4, 9, 0x0101)
+            (0, 0, 0, MACRO_PLAYBACK_TOGGLE, 0x0101)
         );
-        assert_eq!((repeat.mode_name, repeat.interval_ms), ("repeat", 5000));
+        assert_eq!((toggle.playback_name, toggle.delay_ms), ("toggle", 5000));
         assert_eq!(
-            repeat.actions,
+            toggle.events,
             vec![
-                MacroAction {
-                    kind: "press",
-                    key: Some(0x04),
-                    word: Some(4),
-                    ms: Some(1)
-                },
-                MacroAction {
-                    kind: "release",
-                    key: Some(0x04),
-                    word: None,
-                    ms: None
-                },
+                MacroEvent::Key { key: 0x04, down: true },
+                MacroEvent::Wait { ms: 1 },
+                MacroEvent::Key { key: 0x04, down: false },
             ],
-            "press `a` for 1 ms and release it, on a repeat record"
+            "press `a`, wait a millisecond, release it"
         );
         let once = &macros[1];
         assert_eq!(
-            (once.index, once.ordinal),
-            (MACRO_INDEX_STRIDE, 1),
-            "the second record of the list is bound by the indices of its group, 7..13"
+            (once.offset, once.index, once.ordinal),
+            (20, 5, 1),
+            "the second record starts at the byte 20, which is the unit 5"
+        );
+        assert_eq!((once.playback, once.delay_ms), (MACRO_PLAYBACK_ONCE, 15));
+        assert_eq!(once.playback_name, "once");
+        assert_eq!(once.events.len(), 7, "seven events of four bytes");
+        assert_eq!(
+            once.events
+                .iter()
+                .filter(|e| matches!(e, MacroEvent::Key { down: true, .. }))
+                .count(),
+            2
         );
         assert_eq!(
-            (once.offset, once.index, once.mode, once.id, once.interval_ms),
-            (20, MACRO_INDEX_STRIDE, 1, 11, 15),
-            "the second record of the list is bound by the indices of its group"
+            once.events
+                .iter()
+                .filter(|e| matches!(e, MacroEvent::Key { down: false, .. }))
+                .count(),
+            2
         );
-        assert_eq!(once.mode_name, "once");
-        assert_eq!(once.actions.len(), 20, "7 key pairs and 6 delays");
-        assert_eq!(once.actions.iter().filter(|a| a.kind == "press").count(), 7);
-        assert_eq!(once.actions.iter().filter(|a| a.kind == "release").count(), 7);
-        assert_eq!(once.actions.iter().filter(|a| a.kind == "delay").count(), 6);
         assert_eq!(
-            macros.iter().map(|m| m.raw.split_whitespace().count()).sum::<usize>(),
-            SYNTH_MACRO_BLOCK.len(),
-            "the two records account for exactly the 136 bytes"
+            once.events
+                .iter()
+                .filter(|e| matches!(e, MacroEvent::Wait { .. }))
+                .count(),
+            3
+        );
+        assert_eq!(
+            macros.iter().map(|m| m.record_bytes).sum::<usize>(),
+            56,
+            "the two records fill 20 + 36 bytes of the block"
         );
     }
 
@@ -3570,23 +4159,23 @@ mod tests {
         let target = profile
             .macros
             .iter()
-            .find(|rec| rec.ordinal == index / MACRO_INDEX_STRIDE)
+            .find(|rec| rec.index <= index && index < rec.index + rec.record_bytes / 4)
             .expect("the binding resolves to the record its index names");
-        assert_eq!((target.mode_name, target.interval_ms), ("repeat", 5000));
+        assert_eq!((target.playback_name, target.delay_ms), ("toggle", 5000));
         assert_eq!(
-            target.actions[0].key,
-            Some(0x04),
+            target.events[0],
+            MacroEvent::Key { key: 0x04, down: true },
             "the record names its keys by HID code, not by mapping slot"
         );
         assert_eq!(
-            (target.record_bytes, target.action_count),
-            (20, 2),
-            "the first record fills 20 bytes with two actions"
+            (target.record_bytes, target.event_count),
+            (20, 3),
+            "the first record fills 20 bytes with three events"
         );
         assert_eq!(
             profile.macros.iter().map(|rec| rec.record_bytes).sum::<usize>(),
-            SYNTH_MACRO_BLOCK.len(),
-            "the packed records fill 20 + 116 of the block, with no gap and no length word between them"
+            56,
+            "the packed records fill 20 + 36 of the block, with no gap and no length word between them"
         );
         // Two bindings in the group of one record: 7 and 11 both name the record at ordinal 1.
         let group: Vec<(usize, u8, usize)> = profile
@@ -3597,14 +4186,14 @@ mod tests {
                 (
                     mapping.offset,
                     mapping.macro_index.expect("both carry an index"),
-                    usize::from(mapping.macro_index.expect("both carry an index")) / MACRO_INDEX_STRIDE,
+                    usize::from(mapping.macro_index.expect("both carry an index")) / 4,
                 )
             })
             .collect();
         assert_eq!(
             group,
-            vec![(30, 7, 1), (31, 11, 1)],
-            "a binding index is 7 times the record position, so 7 and 11 bind the same record"
+            vec![(30, 7, 1), (31, 11, 2)],
+            "the index of a binding is the offset of its record in four-byte units: 7 and 11 fall inside the second record"
         );
         assert_eq!(
             profile
@@ -3612,11 +4201,11 @@ mod tests {
                 .iter()
                 .find(|rec| rec.ordinal == 1)
                 .expect("record 1 is in the block")
-                .mode_name,
+                .playback_name,
             "once",
             "the record 7 and 11 bind is the second record of the block"
         );
-        // The binding whose ordinal is past the record list: the record is gone, the binding stays.
+        // The binding whose record is past the block: the record is gone, the binding stays.
         let ghost = profile
             .button_meta_mappings
             .iter()
@@ -3627,8 +4216,8 @@ mod tests {
             (0x71, "00 00 15 00", Some(21))
         );
         assert!(
-            profile.macros.iter().all(|rec| rec.ordinal != 21 / MACRO_INDEX_STRIDE),
-            "ordinal 3 is past the list, so the binding points at a deleted macro"
+            profile.macros.iter().all(|rec| rec.index + rec.record_bytes / 4 <= 21),
+            "the index 21 is past the records the block holds, so the binding points at a deleted macro"
         );
 
         // Every non-macro slot leaves the field empty.
@@ -3644,12 +4233,13 @@ mod tests {
     #[test]
     fn a_macro_block_is_walked_past_the_gaps_a_binding_can_name() {
         // The shape of `some_rebounds.json`: records packed at the head of the block, a zero gap, then
-        // more records - a binding index of 117 needs the record at ordinal 16, so the scan cannot stop
-        // at the first gap.
+        // more records - the walk follows the number of the events, so it steps over the gap and keeps
+        // going, and the index of a record behind the gap counts the gap.
+        let block = synth_macro_block();
         let mut data = vec![0u8; MACRO_DATA_LEN];
-        data[..SYNTH_MACRO_BLOCK.len()].copy_from_slice(&SYNTH_MACRO_BLOCK);
+        data[..block.len()].copy_from_slice(&block);
         let deep = 300;
-        data[deep..deep + 20].copy_from_slice(&SYNTH_MACRO_BLOCK[..20]);
+        data[deep..deep + 20].copy_from_slice(&block[..20]);
         let (macros, note) = decode_macros(&data, 0, data.len());
         assert_eq!(note, None, "the gap is an empty slot, not a parse failure");
         assert_eq!(macros.len(), 3, "the two packed records and the one behind the gap");
@@ -3660,12 +4250,8 @@ mod tests {
         );
         assert_eq!(
             macros.iter().map(|rec| rec.index).collect::<Vec<_>>(),
-            vec![0, MACRO_INDEX_STRIDE, 2 * MACRO_INDEX_STRIDE],
-            "the binding index is the position in the list times the stride, gaps included"
-        );
-        assert!(
-            macros.iter().all(|rec| rec.index / MACRO_INDEX_STRIDE == rec.ordinal),
-            "index / stride is the record, which is how a binding resolves"
+            vec![0, 5, deep / 4],
+            "the index of a record is its offset in four-byte units, the gap included"
         );
     }
 
@@ -3679,21 +4265,22 @@ mod tests {
         assert!(note.as_ref().is_some_and(|n| n.contains("not the marker")), "{note:?}");
         // A record, a zero gap, then bytes that are not a record: the record the block holds is kept
         // and the gap is named in the note (the gap is what a binding index can point across).
+        let block = synth_macro_block();
         let mut data = vec![0u8; MACRO_DATA_LEN];
-        data[..20].copy_from_slice(&SYNTH_MACRO_BLOCK[..20]);
+        data[..20].copy_from_slice(&block[..20]);
         data[40] = 0x01;
         data[41] = 0xA7;
         let (macros, note) = decode_macros(&data, 0, data.len());
         assert_eq!(macros.len(), 1, "the record before the gap is kept");
         assert!(
-            note.as_ref()
-                .is_some_and(|n| n.contains("not the marker 0x77") && n.contains("20 zero bytes skipped")),
+            note.as_ref().is_some_and(|n| n.contains("not the marker 0x77")),
             "{note:?}"
         );
-        // A marker with nothing behind it is a header-only record: mode, id and interval read as zeros
-        // and its action list ends at once. The scan walks on and the block reports no note.
+        // A marker with nothing behind it is a header-only record: the playback type, the flags and
+        // the delay read as zeros and its event list ends at once. The walk goes on and the block
+        // reports no note.
         let mut data = vec![0u8; MACRO_DATA_LEN];
-        data[..20].copy_from_slice(&SYNTH_MACRO_BLOCK[..20]);
+        data[..20].copy_from_slice(&block[..20]);
         data[40] = MACRO_RECORD_MARKER;
         let (macros, note) = decode_macros(&data, 0, data.len());
         assert_eq!(
@@ -3706,19 +4293,20 @@ mod tests {
                 macros[1].index,
                 macros[1].ordinal,
                 macros[1].record_bytes,
-                macros[1].action_count
+                macros[1].event_count
             ),
-            (MACRO_INDEX_STRIDE, 1, MACRO_HEADER_LEN, 0),
-            "the header-only record is 8 bytes with no actions"
+            (10, 1, MACRO_HEADER_LEN, 0),
+            "the header-only record is 8 bytes with no events"
         );
         let (macros, note) = decode_macros(&[0u8; 64], 0, 64);
         assert!(macros.is_empty() && note.is_none(), "an empty block is the normal case");
         // A record that is cut by the block end is reported, not silently shortened.
-        let truncated = &SYNTH_MACRO_BLOCK[..12];
+        let block = synth_macro_block();
+        let truncated = &block[..12];
         let (macros, note) = decode_macros(truncated, 0, truncated.len());
         assert_eq!(macros.len(), 1, "the header is already a record");
         assert!(
-            note.as_ref().is_some_and(|n| n.contains("press action runs past")),
+            note.as_ref().is_some_and(|n| n.contains("run past the block end")),
             "{note:?}"
         );
     }

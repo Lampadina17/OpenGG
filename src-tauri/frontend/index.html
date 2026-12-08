@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenGG</title>
+    <link rel="stylesheet" href="style.css" />
+</head>
+
+<body>
+    <div class="titlebar" data-tauri-drag-region>
+        <span class="titlebar-brand" data-tauri-drag-region>OpenGG</span>
+        <div class="window-controls">
+            <button type="button" id="theme" class="titlebar-theme" title="The theme of the system">&#9686;</button>
+            <button type="button" id="window-minimize" aria-label="Minimize window" title="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" /></svg></button>
+            <button type="button" id="window-maximize" aria-label="Maximize or restore window" title="Maximize or restore"><svg viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9" /></svg></button>
+            <button type="button" id="window-close" aria-label="Close window" title="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" /></svg></button>
+        </div>
+    </div>
+    <div class="shell">
+        <div class="workspace">
+
+            <!-- The bar at the top: the brand, the pages, the keyboard and the theme. -->
+            <header class="topbar">
+                <button class="brand" type="button" id="brand" title="Devices">
+                    <span class="brand-mark" aria-hidden="true"></span>
+                    <span class="brand-text">
+                        <strong>OpenGG</strong>
+                    </span>
+                </button>
+
+                <nav class="tabs" role="tablist" aria-label="The pages of the window">
+                    <button class="tab" type="button" data-page="rgb" role="tab" aria-selected="false">
+                        <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                            <circle cx="12" cy="12" r="4.2" />
+                            <path
+                                d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.9 1.9M16.8 16.8l1.9 1.9M18.7 5.3l-1.9 1.9M7.2 16.8l-1.9 1.9" />
+                        </svg>
+                        <span>RGB</span>
+                    </button>
+                    <button class="tab" type="button" data-page="keybind" data-tested-only role="tab" aria-selected="false">
+                        <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                            <rect x="2" y="5.5" width="20" height="13" rx="2.6" />
+                            <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+                        </svg>
+                        <span>Keybind</span>
+                    </button>
+                    <button class="tab" type="button" data-page="oled" data-tested-only role="tab" aria-selected="false">
+                        <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                            <rect x="2" y="4" width="20" height="13" rx="2.4" />
+                            <path d="M8 21h8M12 17v4M6 8h4v4H6zM13 8h5v4h-5zM6 14.5h5M13.5 14.5h4.5" />
+                        </svg>
+                        <span>OLED</span>
+                    </button>
+                </nav>
+
+                <div class="topbar-end">
+                    <button class="chip chip-button" type="button" id="who"
+                        title="Show the connected devices">no keyboard</button>
+                </div>
+            </header>
+
+            <main class="content">
+                <div class="workspace-heading">
+                    <div>
+                        <h1 id="page-title">Lighting</h1>
+                    </div>
+                </div>
+
+                <!-- Shown for a keyboard off the whitelist: everything but the Apex Pro Gen 3 (2024). -->
+                <aside class="panel untested-banner" id="untested-banner" role="note" hidden>
+                    <h2>Lighting only on this keyboard</h2>
+                    <p class="lead">
+                        OpenGG is tested end to end on the Apex Pro Gen 3 (2024, PID 0x1640) only. On
+                        <strong id="untested-model">this keyboard</strong> it drives the lighting and nothing
+                        more: key bindings, actuation, on-board profiles and the OLED are not tested here, so
+                        Keybind and OLED are turned off.
+                    </p>
+                    <p class="lead">
+                        Supporting them takes work: capture what SteelSeries GG sends, compare it byte by byte
+                        with what OpenGG would send, then test every feature on the keyboard. An AI coding
+                        assistant can do much of it with you; we recommend Claude.
+                    </p>
+                </aside>
+
+                <!-- The devices: one card per connected SteelSeries device; a card opens its keyboard. -->
+                <section class="page is-on" id="page-devices" role="tabpanel">
+                    <div class="device-grid" id="device-grid"></div>
+                    <p class="lead" id="device-empty" hidden>No SteelSeries device is connected.</p>
+                </section>
+
+                <!-- The lighting of the keyboard. -->
+                <section class="page" id="page-rgb" role="tabpanel">
+                    <div class="external-bar" id="external-bar">
+                        <label class="switch">
+                            <input type="checkbox" id="external" />
+                            <span class="switch-track" aria-hidden="true"><span
+                                    class="switch-knob"></span></span>
+                            <span class="switch-text">
+                                <strong title="OpenGG does not control lighting while another program manages it.">External lighting control</strong>
+                            </span>
+                        </label>
+                    </div>
+                    <div class="grid grid-rgb">
+
+                        <div class="stack">
+                            <div class="panel effects-panel">
+                                <div class="panel-head">
+                                    <h2>Effect</h2>
+                                    <span class="panel-hint" id="rgb-lead">no keyboard</span>
+                                </div>
+                                <div class="pills" id="effects"></div>
+                                <p class="effect-note" id="gradient-note" hidden>Per-key gradients are not yet supported by OpenGG for this device.</p>
+                                <div class="controls controls-inline">
+                                    <label class="control" id="speed-control" hidden>
+                                        <span class="control-label">Speed</span>
+                                        <span class="control-body control-body-wide">
+                                            <input type="range" id="speed" min="0.05" max="1" step="0.05" />
+                                            <output class="control-value" id="speed-value">0.50 Hz</output>
+                                        </span>
+                                    </label>
+                                    <label class="control">
+                                        <span class="control-label">Brightness</span>
+                                        <span class="control-body control-body-wide">
+                                            <input type="range" id="brightness" min="0" max="100" step="1" />
+                                            <output class="control-value" id="brightness-value">100%</output>
+                                        </span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="stack">
+                            <div class="panel preview-panel">
+                                <div class="panel-head">
+                                    <h2>Preview</h2>
+                                    <span class="panel-hint" id="zones-hint">1 zone</span>
+                                </div>
+                                <button class="preview" id="preview" type="button" aria-label="Open the lighting editor" title="Open the lighting editor"></button>
+                            </div>
+                        </div>
+
+                    </div>
+                </section>
+
+<!-- The bindings of the keyboard. -->
+                <section class="page" id="page-keybind" role="tabpanel">
+                    <nav class="binding-tabs keymap-views" id="keymap-views" role="tablist" aria-label="Key features">
+                        <button class="binding-tab" type="button" role="tab" data-view="base">Key bindings</button>
+                        <button class="binding-tab" type="button" role="tab" data-view="meta">Meta bindings</button>
+                        <button class="binding-tab" type="button" role="tab" data-view="actuation">Actuation</button>
+                        <button class="binding-tab" type="button" role="tab" data-view="dual">Dual actuation</button>
+                        <button class="binding-tab" type="button" role="tab" data-view="rapid">Rapid Trigger</button>
+                    </nav>
+
+                    <div class="stack keymap">
+                        <div class="panel">
+                            <div class="panel-head">
+                                <h2>Config</h2>
+                                <div class="keymap-configs" id="keymap-configs" role="radiogroup" aria-label="Config the keyboard uses"></div>
+                                <span class="panel-hint" id="keymap-hint"></span>
+                                <button class="button keymap-reload" id="keymap-reset" type="button" title="Every key sends itself again, as from the factory">Reset to default</button>
+                                <button class="button keymap-reload" id="keymap-read" type="button" title="Read the config from the keyboard again">Reload</button>
+                            </div>
+                            <div class="keymap-board" id="board"></div>
+                            <div class="keymap-legend" id="keymap-legend" aria-hidden="true"></div>
+                        </div>
+
+                        <div class="grid grid-rgb keymap-panels">
+                            <div class="panel">
+                                <div class="panel-head">
+                                    <h2>Key</h2>
+                                    <span class="panel-hint" id="keymap-key-hint">Click a key on the board</span>
+                                </div>
+                                <div class="keymap-key" id="keymap-edit" hidden>
+                                    <div class="control">
+                                        <span class="control-label" id="keymap-key">Sends</span>
+                                        <button class="keymap-target" id="keymap-target" type="button" aria-haspopup="dialog"
+                                            aria-describedby="keymap-key"></button>
+                                    </div>
+                                    <div class="row row-tight">
+                                        <button class="button" id="keymap-undo" type="button">Undo change</button>
+                                        <button class="button" id="keymap-default" type="button">Reset key</button>
+                                    </div>
+                                </div>
+                                <dl class="keymap-details" id="keymap-details" hidden></dl>
+                                <details class="keymap-dual-advanced" id="keymap-dual-advanced" hidden>
+                                <summary id="keymap-dual-advanced-summary">Second point without an action</summary>
+                                <div class="keymap-key" id="keymap-dual-point-edit">
+                                    <label class="control">
+                                        <span class="control-label" id="keymap-dual-point-label">Second point</span>
+                                        <span class="control-body control-body-wide">
+                                            <input type="range" id="keymap-dual-point" min="1" max="40" step="1" />
+                                            <output class="control-value" id="keymap-dual-point-value">4.0 mm</output>
+                                        </span>
+                                    </label>
+                                    <p class="keymap-note" id="keymap-dual-warning" hidden></p>
+                                    <div class="row row-tight" id="keymap-dual-point-actions" hidden>
+                                        <button class="button" id="keymap-dual-point-off" type="button">Off</button>
+                                        <button class="button" id="keymap-dual-point-all" type="button">Apply to all keys</button>
+                                    </div>
+                                </div>
+                                </details>
+                                <div class="keymap-key" id="keymap-actuation-edit" hidden>
+                                    <label class="control">
+                                        <span class="control-label" id="keymap-actuation-label">Actuation point</span>
+                                        <span class="control-body control-body-wide">
+                                            <input type="range" id="keymap-actuation" min="1" max="40" step="1" />
+                                            <output class="control-value" id="keymap-actuation-value">1.8 mm</output>
+                                        </span>
+                                    </label>
+                                    <div class="row row-tight">
+                                        <button class="button" id="keymap-actuation-undo" type="button">Undo change</button>
+                                        <button class="button" id="keymap-actuation-default" type="button">Reset key</button>
+                                        <button class="button" id="keymap-actuation-all" type="button">Apply to all keys</button>
+                                    </div>
+                                </div>
+                                <div class="keymap-key" id="keymap-rapid-edit" hidden>
+                                    <p class="keymap-note">The key fires again as soon as it moves down and resets as soon
+                                        as it moves up, instead of at fixed points. Pick a key on the board, then turn it on or off here.</p>
+                                    <label class="switch" id="keymap-rt-row">
+                                        <input type="checkbox" id="keymap-rt" />
+                                        <span class="switch-track" aria-hidden="true"><span
+                                                class="switch-knob"></span></span>
+                                        <span class="switch-text"><strong id="keymap-rt-label">Rapid Trigger</strong>
+                                            <span id="keymap-rt-sensitivity"></span></span>
+                                    </label>
+                                    <div class="row row-tight">
+                                        <button class="button" id="keymap-rt-all-on" type="button">Turn on for all keys</button>
+                                        <button class="button" id="keymap-rt-all-off" type="button">Turn off for all keys</button>
+                                    </div>
+                                </div>
+                                <p class="keymap-note" id="keymap-key-empty">Pick a key to choose what it sends.</p>
+                            </div>
+
+                            <div class="panel">
+                                <div class="panel-head">
+                                    <h2>Changes</h2>
+                                    <span class="panel-hint" id="keymap-count">none</span>
+                                </div>
+                                <ul class="keymap-changes" id="keymap-changes"></ul>
+                                <p class="keymap-note" id="keymap-status" role="status"></p>
+                                <div class="row row-tight keymap-actions">
+                                    <button class="button" id="keymap-discard" type="button">Discard</button>
+                                    <button class="button button-primary" id="keymap-write" type="button">Write</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- The on-board OLED block. -->
+                <section class="page" id="page-oled" role="tabpanel">
+                    <nav class="binding-tabs oled-tabs" role="tablist" aria-label="OLED controls">
+                        <button class="binding-tab" type="button" id="oled-tab-keyboard" role="tab"
+                            aria-selected="false" aria-controls="oled-view-keyboard" tabindex="-1"
+                            data-oled-view="keyboard">Off</button>
+                        <button class="binding-tab" type="button" id="oled-tab-monitor" role="tab"
+                            aria-selected="true" aria-controls="oled-view-monitor" data-oled-view="monitor">Monitor</button>
+                        <button class="binding-tab" type="button" id="oled-tab-profile" role="tab"
+                            aria-selected="false" aria-controls="oled-view-profile" tabindex="-1"
+                            data-oled-view="profile">Image</button>
+                    </nav>
+                    <p class="lead" id="oled-mode-error" role="alert" hidden></p>
+                    <section class="panel oled-monitor" id="oled-view-monitor" role="tabpanel"
+                        aria-labelledby="oled-tab-monitor" tabindex="0">
+                        <select id="stats-screen" aria-label="System statistics screen" hidden disabled>
+                            <option value="auto">Auto</option>
+                            <option value="UPDATE-GPU-STATS">GPU</option>
+                            <option value="UPDATE-CPU-STATS">CPU</option>
+                            <option value="UPDATE-RAM-STATS">RAM</option>
+                            <option value="UPDATE-TEMP-STATS">Temperature</option>
+                        </select>
+                        <nav class="stats-screen-tabs" id="stats-screen-tabs" role="tablist" aria-label="Statistics screens"></nav>
+                        <div class="row row-tight cpu-sensor-setup" id="cpu-sensor-setup" hidden>
+                            <button class="button" type="button" id="enable-cpu-sensors"
+                                aria-describedby="cpu-sensor-consent"
+                                title="Enable the bundled LibreHardwareMonitor CPU sensor helper">Enable CPU sensors</button>
+                            <span class="panel-hint" id="cpu-sensor-consent">Checks PawnIO first, then requests administrator permission for the sensor helper only. No driver is installed.</span>
+                        </div>
+                        <div class="oled-stage" id="stats-preview-panel" role="tabpanel" aria-label="Statistics preview" tabindex="0">
+                            <canvas id="stats-oled" width="128" height="40" role="img" aria-label="System monitor preview, not yet started"></canvas>
+                        </div>
+                        <p class="lead" id="stats-status" role="status" hidden></p>
+                        <label class="switch sensor-auto" id="cpu-sensor-task-row" hidden
+                            title="Windows asks once. The sensor helper is then copied to Program Files and started by a scheduled task whenever OpenGG needs it, without a prompt. Turning it off removes both.">
+                            <span class="sensor-auto-text">
+                                <span class="sensor-auto-title">Start CPU sensors automatically</span>
+                                <span class="sensor-auto-note" id="cpu-sensor-task-note">Asks for permission each time</span>
+                            </span>
+                            <input type="checkbox" id="cpu-sensor-task" />
+                            <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+                        </label>
+                    </section>
+                    <section class="panel profile-oled-editor" id="oled-view-profile" role="tabpanel"
+                        aria-labelledby="oled-tab-profile" tabindex="0" hidden>
+                        <div class="profile-oled-body">
+                        <div class="panel-head">
+                            <h2>Image</h2>
+                            <span class="panel-hint" id="oled-hint">128 &times; 40</span>
+                        </div>
+                        <div class="oled-stage">
+                            <canvas id="oled" width="128" height="40" role="img" aria-label="OLED image editor"
+                                title="Drag to draw. Right-drag to erase."></canvas>
+                            <p class="oled-empty" id="oled-empty" hidden>
+                                Loading image…
+                            </p>
+                        </div>
+                        <div class="row row-tight">
+                            <button class="button" type="button" id="oled-load">Load image</button>
+                            <input id="oled-file" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif" hidden />
+                            <button class="button" type="button" id="oled-clear">Clear</button>
+                            <button class="button" type="button" id="oled-invert">Invert</button>
+                            <button class="button" type="button" id="oled-reset" title="Restore the SteelSeries logo">Reset</button>
+                        </div>
+                        <div class="oled-convert" id="oled-convert"
+                            title="Applies to the image or GIF you loaded; load one to adjust it.">
+                            <label class="switch">
+                                <input type="checkbox" id="oled-dither" checked />
+                                <span class="switch-track" aria-hidden="true"><span
+                                        class="switch-knob"></span></span>
+                                <span class="switch-text"><strong>Dithering</strong>
+                                    <span>Shades become dot patterns, as in GG. Off: each pixel is black or white.</span></span>
+                            </label>
+                            <label class="control">
+                                <span class="control-label">Contrast</span>
+                                <span class="control-body control-body-wide">
+                                    <input type="range" id="oled-contrast" min="-20" max="100" step="1" value="0" />
+                                    <output class="control-value" id="oled-contrast-value">0</output>
+                                </span>
+                            </label>
+                        </div>
+                        </div>
+                    </section>
+                    <section class="panel" id="oled-view-keyboard" role="tabpanel"
+                        aria-labelledby="oled-tab-keyboard" tabindex="0" hidden>
+                        <div class="panel-head">
+                            <h2>Off</h2>
+                        </div>
+                        <p class="lead">The screen belongs to the keyboard: it shows its own config name, status and
+                            picture. OpenGG stays off it, also after a restart, until you pick Monitor or Image.</p>
+                    </section>
+                </section>
+
+            </main>
+
+            <!-- The line at the bottom: what the program said last. -->
+            <footer class="statusbar">
+                <span class="status-dot" aria-hidden="true"></span>
+                <p class="status" id="status" role="status"></p>
+            </footer>
+        </div>
+    </div>
+    <dialog class="key-editor" id="key-editor" aria-labelledby="key-editor-title">
+        <div class="editor-header">
+            <div><span class="eyebrow">LIGHTING</span><h2 id="key-editor-title">Lighting</h2></div>
+            <button class="editor-close" id="editor-close" type="button" aria-label="Close">&times;</button>
+        </div>
+        <p class="lead">Pick a colour, then select the keys you want to paint. Nothing reaches the keyboard until you select Apply.</p>
+        <div class="editor-toolbar">
+            <label for="editor-color">Colour</label>
+            <span class="editor-color-preview" id="editor-color-preview" aria-hidden="true"></span>
+            <input class="editor-hex" type="text" id="editor-color" value="#FFFFFF" maxlength="7" spellcheck="false" aria-describedby="editor-color-help" />
+            <span class="editor-second" id="editor-second-wrap" hidden>
+                <label for="editor-second-color">Second</label>
+                <span class="editor-color-preview" id="editor-second-preview" aria-hidden="true"></span>
+                <input class="editor-hex" type="text" id="editor-second-color" value="#0000FF" maxlength="7" spellcheck="false" />
+            </span>
+        </div>
+        <div class="editor-palette" id="editor-palette" role="group" aria-label="Preset colours">
+            <button class="editor-swatch editor-accent" id="editor-accent" type="button" hidden
+                aria-label="Follow Windows accent colour" aria-pressed="false"
+                title="Follow the Windows accent colour on the whole keyboard">
+                <span class="editor-accent-sample" aria-hidden="true"></span>Windows accent
+            </button>
+        </div>
+        <p class="editor-color-help" id="editor-color-help">Choose a preset or enter a hex colour, for example #FF8800.</p>
+        <div class="editor-perkey" id="editor-perkey">
+            <p class="editor-warning">Experimental for Apex Pro (2024). Apply sends a live frame without saving an onboard profile. Unedited keys start with the main colour; keys outside this layout retain the last OpenGG frame, which may not match the keyboard's current colours.</p>
+            <div class="editor-toolbar">
+                <button class="button" id="editor-fill" type="button">Paint all keys</button>
+                <button class="button" id="editor-reset" type="button">Reset changes</button>
+            </div>
+            <div class="editor-board" id="editor-board"></div>
+        </div>
+        <p class="editor-error" id="editor-error" role="alert" hidden></p>
+        <div class="editor-actions"><span id="editor-count" aria-live="polite">No changes</span><button class="button button-primary" id="editor-apply" type="button" disabled>Apply colours</button><button class="button" id="editor-cancel" type="button">Close</button></div>
+    </dialog>
+    <dialog class="cpu-setup-dialog keymap-picker" id="keymap-picker" aria-labelledby="keymap-picker-title">
+        <button class="cpu-setup-dialog-close" id="keymap-picker-close" type="button" aria-label="Close">&times;</button>
+        <span class="eyebrow" id="keymap-picker-key"></span>
+        <h2 id="keymap-picker-title">Choose a key</h2>
+        <input class="keymap-picker-search" id="keymap-picker-search" type="search" placeholder="Search keys"
+            aria-label="Search keys" autocomplete="off" spellcheck="false" />
+        <nav class="keymap-picker-groups" id="keymap-picker-groups" aria-label="Key groups"></nav>
+        <div class="keymap-picker-list" id="keymap-picker-list"></div>
+    </dialog>
+    <dialog class="cpu-setup-dialog keymap-wait" id="keymap-wait" role="alertdialog" aria-busy="true"
+        aria-labelledby="keymap-wait-title" aria-describedby="keymap-wait-message">
+        <span class="keymap-spinner" aria-hidden="true"></span>
+        <h2 id="keymap-wait-title">Please wait</h2>
+        <p class="lead" id="keymap-wait-message"></p>
+        <p class="effect-note">Do not unplug the keyboard or close OpenGG.</p>
+    </dialog>
+    <dialog class="cpu-setup-dialog" id="cpu-setup-dialog" role="alertdialog"
+        aria-labelledby="cpu-setup-dialog-title" aria-describedby="cpu-setup-dialog-message cpu-setup-dialog-note">
+        <button class="cpu-setup-dialog-close" id="cpu-setup-dialog-close" type="button"
+            aria-label="Close notification">&times;</button>
+        <div class="cpu-setup-dialog-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4" />
+            </svg>
+        </div>
+        <p class="eyebrow">CPU MONITORING</p>
+        <h2 id="cpu-setup-dialog-title">PawnIO setup required</h2>
+        <p class="cpu-setup-dialog-message" id="cpu-setup-dialog-message"></p>
+        <p class="cpu-setup-dialog-note" id="cpu-setup-dialog-note"></p>
+        <div class="cpu-setup-dialog-actions">
+            <button class="button button-primary" id="cpu-setup-dialog-ok" type="button" autofocus>OK</button>
+        </div>
+    </dialog>
+    <script src="components/range.js"></script>
+    <script src="components/confirm.js"></script>
+    <script src="appearance/theme.js"></script>
+    <script src="window/controls.js"></script>
+    <script src="oled/tabs.js"></script>
+    <script src="oled/monitor.js"></script>
+    <script src="oled/image.js"></script>
+    <script src="oled/pencil.js"></script>
+    <script src="main.js"></script>
+    <script src="keymap/page.js"></script>
+</body>
+
+</html>

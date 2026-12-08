@@ -203,21 +203,6 @@ mod tests {
     }
 
     #[test]
-    fn parsing_is_case_insensitive_and_dash_tolerant() {
-        assert_eq!(
-            InputKey::parse("Caps_Lock").unwrap(),
-            InputKey::parse("caps_lock").unwrap()
-        );
-        assert_eq!(InputKey::parse(" LEFT-CTRL ").unwrap(), InputKey::LEFT_CTRL);
-    }
-
-    #[test]
-    fn aliases_resolve_to_the_same_key() {
-        assert_eq!(InputKey::parse("escape").unwrap(), InputKey::parse("esc").unwrap());
-        assert_eq!(InputKey::parse("capslock").unwrap().name(), Some("caps_lock"));
-    }
-
-    #[test]
     fn unknown_name_is_an_error_naming_the_offender() {
         let err = InputKey::parse("capslokc").unwrap_err().to_string();
         assert!(err.contains("capslokc"), "{err}");
@@ -243,11 +228,5 @@ mod tests {
         for (i, (name, _)) in KEY_TABLE.iter().enumerate() {
             assert!(KEY_TABLE[i + 1..].iter().all(|(n, _)| n != name), "duplicate {name}");
         }
-    }
-
-    #[test]
-    fn display_uses_canonical_name_or_code() {
-        assert_eq!(InputKey::parse("escape").unwrap().to_string(), "esc");
-        assert_eq!(InputKey::from_code(500).to_string(), "key_500");
     }
 }

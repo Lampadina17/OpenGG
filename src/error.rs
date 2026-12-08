@@ -20,6 +20,10 @@ pub enum Error {
     #[error("Device communication error: {0}")]
     DeviceCommunication(String),
 
+    /// Another OpenGG transaction holds the device for now: trying again shortly may succeed
+    #[error("Device busy: {0}")]
+    DeviceBusy(String),
+
     /// Invalid device configuration
     #[error("Invalid configuration: {0}")]
     InvalidConfig(String),
@@ -71,6 +75,15 @@ pub enum Error {
     /// Generic error
     #[error("{0}")]
     Other(String),
+}
+
+impl Error {
+    /// Whether the device was only busy (held by another OpenGG transaction), so that trying again shortly
+    /// may succeed.
+    #[must_use]
+    pub const fn is_busy(&self) -> bool {
+        matches!(self, Self::DeviceBusy(_))
+    }
 }
 
 impl From<String> for Error {

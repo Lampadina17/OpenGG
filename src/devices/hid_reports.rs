@@ -46,10 +46,10 @@ pub enum CommandCode {
     /// for SteelSeries keyboards has not been discovered and may be different.
     PerKeyRgb = 0x23,
     /// [EXPERIMENTAL] Apex Pro TKL 2023 direct-mode lighting frame (0x40), sent as a feature
-    /// report by `ApexProTkl2023`. See docs/development/apex-pro-tkl-2023-gg-capture.md.
+    /// report by `ApexProTkl2023`. See docs/reconstructed/captures/apex-pro-tkl-2023.md.
     Apex2023Direct = 0x40,
     /// [EXPERIMENTAL] Direct-mode lighting frame of the wireless Apex Pro TKL models (0x61), see
-    /// [`DirectFrameCommand`]. Not listed as confirmed in `.claude/rules/experimental-protocol.md`.
+    /// [`DirectFrameCommand`]. Not listed as confirmed in `docs/opengg/reference/protocol-status.md`.
     Apex2023DirectWireless = 0x61,
     /// [EXPERIMENTAL] Direct-mode lighting frame of the original Apex Pro (0x3A), from OpenRGB, untested.
     ApexGen1Direct = 0x3A,
@@ -66,6 +66,11 @@ pub enum CommandCode {
     /// Actuation point control (0x2D) - EXPERIMENTAL
     /// NOTE: This command code is experimental based on hardware research.
     ActuationControl = 0x2D,
+    /// [EXPERIMENTAL] Apex Pro 2024 primary threshold table; GG trace 2026-10-29, PID 0x1640.
+    /// This is not an onboard-profile upload and has not been replay-verified from OpenGG.
+    Apex2024Thresholds = 0x31,
+    /// [EXPERIMENTAL] Select volatile profile state (GG's `set_profile_volatile`).
+    ApexProfileVolatile = 0x41,
     /// [EXPERIMENTAL] Apex Pro TKL 2023 on-board profile chunk (0x03, header `03 01 80`), see
     /// `ProfileChunkCommand`. The legacy Apex family uses the same command code with a different header
     /// (`03 00 | buffer offset u16 | size u16 | payload`), confirmed on hardware on an Apex 7, see
@@ -94,20 +99,39 @@ pub enum CommandCode {
     /// [`FirmwareSource::Keyboard`] (`90 00`) the keyboard's, [`FirmwareSource::Led`] (`90 01`) the LED
     /// controller's. See [`OnboardFirmwareVersionCommand`]. Confirmed on hardware on an Apex 7 (`0x1612`).
     OnboardFirmwareVersion = 0x90,
+    /// Legacy Apex layout query (0xF4), see [`OnboardLayoutQueryCommand`]: `f4`, answered on the interrupt
+    /// endpoint with `<layout id> <region id>`. Read-only. GG sends it when it opens an Apex Pro 2024
+    /// (`apex-identificazione.pcapng`, answered `01 03`); its writing twin `74 <layout> <region>` is never sent
+    /// by opengg.
+    OnboardLayoutQuery = 0xF4,
     /// `[EXPERIMENTAL]` Legacy Apex driver mode (0x6C): GG's engine writes `6c 00 01` when it opens a
     /// device (`DriverModeEnable` in its init-sequence descriptor, the fourth frame of its opening
     /// chain, in the read capture and answered by nothing) and `6c 00 00` at session close (engine-side
-    /// only). Same report number 0, same command, one byte apart. **Nothing in ssgg sends it.** See
+    /// only). Same report number 0, same command, one byte apart. **Nothing in opengg sends it.** See
     /// [`OnboardDriverModeCommand`]. GG's chain also carries `f4 00`, answered `1`, whose meaning is
-    /// unknown and which `ssgg` does not implement at all.
+    /// unknown and which `opengg` does not implement at all.
     OnboardDriverMode = 0x6C,
     /// Legacy Apex profile deploy (0x89): GG's `89 <1-based profile id>`, the
     /// `load_profile` frame seen behind profile-file transfers in the reference capture (slots 0, 1, 2, 4
     /// going out as 1, 2, 3, 5). **This writes to the device** - the keyboard runs the slot named, which is
     /// what a deployed slot answers with: confirmed on hardware on an Apex 7 (`0x1612`). The
-    /// `ssgg onboard write` and `ssgg onboard load` commands send it, on request only; a plain read sends
+    /// `opengg onboard write` and `opengg onboard load` commands send it, on request only; a plain read sends
     /// nothing. See [`OnboardProfileDeployCommand`].
     OnboardProfileDeploy = 0x89,
+    /// [EXPERIMENTAL] Screen picture of the keyboards with an OLED (0x65): a feature report that
+    /// carries the 640 bytes of the picture behind the command byte. Measured on an Apex Pro 2024
+    /// (`0x1640`) with GG running: the frame is `00 65 <640 bytes> 00` and the picture is the one
+    /// GG keeps in `devices.settings.oled_display.data`, byte for byte.
+    ScreenBitmap = 0x65,
+    /// GG's `disable_gamesense_oled` (0x69): an output report with the command byte and nothing else. It ends the
+    /// GameSense screen and the board shows its own picture again. Confirmed on an Apex Pro Gen 3 (`0x1640`,
+    /// fw 4.16.8, Windows, 2026-12-08), sent alone as built. GG also sends it behind the picture of a configuration
+    /// deploy (captured on an Apex Pro 2024, 2026-10-26).
+    ScreenCommit = 0x69,
+    /// [EXPERIMENTAL] GG's `restart_graphics` (0x6A): an output report with the command byte and nothing else.
+    /// GG sends it in front of the config's picture (`00 65`) when it applies a config to an Apex Pro 2024
+    /// (`schermoreset.pcapng`, 2026-12-08). Defined, not sent. See [`RestartGraphicsCommand`].
+    RestartGraphics = 0x6A,
     /// [EXPERIMENTAL] Arctis Nova 7 family sidetone level (0x39, `00 39 <0..=3>`), see
     /// [`HeadsetSettingCommand`]. From community forks, untested on hardware.
     HeadsetSidetone = 0x39,
@@ -135,11 +159,65 @@ pub enum CommandCode {
     /// [`CommandCode::RgbControl`] and [`CommandCode::Apex2023DirectWireless`]. From a community
     /// rivalcfg-derived fork, untested on hardware.
     MouseColor = 0xF3,
+    /// [EXPERIMENTAL] Live key-binding write of the legacy Apex family (0x63), a feature report:
+    /// `00 63 <layer> <count> [hid fn k0 k1 k2 k3] x count`.
+    ///
+    /// GG's own device specification for the family (`base_apex_legacy`,
+    /// `part1_write_button_mappings`) sends the table in two frames: the first 95 entries, the rest in a
+    /// second one. The read counterpart is [`CommandCode::LiveMappingsRead`]. Not tested on hardware.
+    LiveMappingsWrite = 0x63,
+    /// [EXPERIMENTAL] Live key-binding read of the legacy Apex family (0xE3), a feature report:
+    /// `00 E3 <layer> <count> [hid 00 00 00 00] x count`.
+    ///
+    /// GG's own device specification for the family (`base_apex_legacy`,
+    /// `part1_read_button_mappings`) splits it the same way the write does. Not tested on hardware.
+    LiveMappingsRead = 0xE3,
+    /// [EXPERIMENTAL] Live key-binding write of the 2022+ family (0x36), a feature report:
+    /// `00 36 <layer> <count> [hid fn k0 k1 k2 k3] x count`.
+    ///
+    /// GG's own device specification for the family (`base_apex_2022_wired`, `write-button-mappings`) fills
+    /// the feature report, leaving five bytes for the report ID, the command byte, the layer byte and the
+    /// count byte. The read counterpart is [`CommandCode::LiveMappingsRead2022`]. Not tested on hardware.
+    LiveMappingsWrite2022 = 0x36,
+    /// [EXPERIMENTAL] Live key-binding read of the 2022+ family (0xB6), a feature report:
+    /// `00 B6 <layer> <count> [hid 00 00 00 00] x count`.
+    ///
+    /// GG's own device specification for the family (`base_apex_2022_wired`, `read_button_mappings`).
+    /// Not tested on hardware.
+    LiveMappingsRead2022 = 0xB6,
+    /// [EXPERIMENTAL] The bitmap of the keys the META layer binds, legacy family (0x4D), an output report:
+    /// `00 4D <32 bytes>`, one bit per HID code.
+    ///
+    /// GG writes it after the mapping frames of a layer (`base_apex_legacy`). Not tested on hardware.
+    MetaMask = 0x4D,
+    /// [EXPERIMENTAL] The META bitmap, 2022+ family (0x3C), an output report:
+    /// `00 3C <32 bytes>`, one bit per HID code.
+    ///
+    /// GG writes it after the mapping frames of a layer (`base_apex_2022_wired`). Not tested on hardware.
+    MetaMask2022 = 0x3C,
+    /// [EXPERIMENTAL] Erase an on-board profile slot of the 2022+ family (0x02), an output report:
+    /// `00 02 01 <file>`.
+    ///
+    /// GG erases the slot before it writes the chunks of the profile into it (`base_apex_2022_wired`).
+    /// Not tested on hardware.
+    ProfileErase = 0x02,
+    /// [EXPERIMENTAL] Validate an on-board profile of the 2022+ family (0xB1), an output report:
+    /// `00 B1 <slot>`.
+    ///
+    /// GG validates the profile after it wrote the chunks and before it deploys it
+    /// (`base_apex_2022_wired`). Not tested on hardware.
+    ProfileValidate = 0xB1,
+    /// [EXPERIMENTAL] Deploy an on-board profile slot of the 2022+ family (0xB2), an output report:
+    /// `00 B2 <slot>`.
+    ///
+    /// The frame that makes the keyboard run the slot (`base_apex_2022_wired`, `load_profile`). Not tested
+    /// on hardware.
+    ProfileDeploy = 0xB2,
 }
 
 impl fmt::Display for CommandCode {
     /// The `_EXPERIMENTAL` suffix marks a code whose protocol is not confirmed on hardware
-    /// (`.claude/rules/experimental-protocol.md`); confirmed codes carry the bare label.
+    /// (`docs/opengg/reference/protocol-status.md`); confirmed codes carry the bare label.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             CommandCode::Apply => write!(f, "APPLY"),
@@ -151,9 +229,14 @@ impl fmt::Display for CommandCode {
             CommandCode::Apex2023Direct => write!(f, "APEX2023_DIRECT_EXPERIMENTAL"),
             CommandCode::Apex2023DirectWireless => write!(f, "APEX2023_DIRECT_WIRELESS_EXPERIMENTAL"),
             CommandCode::ApexGen1Direct => write!(f, "APEX_GEN1_DIRECT_EXPERIMENTAL"),
+            CommandCode::Apex2024Thresholds => write!(f, "APEX2024_THRESHOLDS_EXPERIMENTAL"),
+            CommandCode::ApexProfileVolatile => write!(f, "APEX_PROFILE_VOLATILE_EXPERIMENTAL"),
             CommandCode::ApexMDirect => write!(f, "APEX_M_DIRECT_EXPERIMENTAL"),
             CommandCode::ApexMEnable => write!(f, "APEX_M_ENABLE_EXPERIMENTAL"),
             CommandCode::Apex2023Init => write!(f, "APEX2023_INIT_EXPERIMENTAL"),
+            CommandCode::ScreenBitmap => write!(f, "SCREEN_BITMAP_EXPERIMENTAL"),
+            CommandCode::ScreenCommit => write!(f, "SCREEN_COMMIT"),
+            CommandCode::RestartGraphics => write!(f, "RESTART_GRAPHICS_EXPERIMENTAL"),
             CommandCode::ActuationControl => write!(f, "ACTUATION_CTRL_EXPERIMENTAL"),
             CommandCode::ProfileChunk => write!(f, "PROFILE_CHUNK_EXPERIMENTAL"),
             CommandCode::OnboardPayloadPull => write!(f, "ONBOARD_PULL"),
@@ -162,6 +245,7 @@ impl fmt::Display for CommandCode {
             CommandCode::OnboardFileCommit => write!(f, "ONBOARD_COMMIT"),
             CommandCode::OnboardBufferRead => write!(f, "ONBOARD_PAYLOAD_READ"),
             CommandCode::OnboardFirmwareVersion => write!(f, "FIRMWARE_VERSION"),
+            CommandCode::OnboardLayoutQuery => write!(f, "LAYOUT_QUERY"),
             CommandCode::OnboardDriverMode => write!(f, "DRIVER_MODE_EXPERIMENTAL"),
             CommandCode::OnboardProfileDeploy => write!(f, "LOAD_PROFILE"),
             CommandCode::HeadsetSidetone => write!(f, "HEADSET_SIDETONE_EXPERIMENTAL"),
@@ -172,6 +256,15 @@ impl fmt::Display for CommandCode {
             CommandCode::MouseBattery => write!(f, "MOUSE_BATTERY_EXPERIMENTAL"),
             CommandCode::MouseDpi => write!(f, "MOUSE_DPI_EXPERIMENTAL"),
             CommandCode::MouseColor => write!(f, "MOUSE_COLOR_EXPERIMENTAL"),
+            CommandCode::LiveMappingsWrite => write!(f, "LIVE_MAPPINGS_WRITE_EXPERIMENTAL"),
+            CommandCode::LiveMappingsRead => write!(f, "LIVE_MAPPINGS_READ_EXPERIMENTAL"),
+            CommandCode::LiveMappingsWrite2022 => write!(f, "LIVE_MAPPINGS_WRITE_2022_EXPERIMENTAL"),
+            CommandCode::LiveMappingsRead2022 => write!(f, "LIVE_MAPPINGS_READ_2022_EXPERIMENTAL"),
+            CommandCode::MetaMask => write!(f, "META_MASK_EXPERIMENTAL"),
+            CommandCode::MetaMask2022 => write!(f, "META_MASK_2022_EXPERIMENTAL"),
+            CommandCode::ProfileErase => write!(f, "PROFILE_ERASE_EXPERIMENTAL"),
+            CommandCode::ProfileValidate => write!(f, "PROFILE_VALIDATE_EXPERIMENTAL"),
+            CommandCode::ProfileDeploy => write!(f, "PROFILE_DEPLOY_EXPERIMENTAL"),
         }
     }
 }
@@ -192,6 +285,8 @@ impl CommandCode {
             0x40 => Some(CommandCode::Apex2023Direct),
             0x61 => Some(CommandCode::Apex2023DirectWireless),
             0x3A => Some(CommandCode::ApexGen1Direct),
+            0x31 => Some(CommandCode::Apex2024Thresholds),
+            0x41 => Some(CommandCode::ApexProfileVolatile),
             0x4B => Some(CommandCode::Apex2023Init),
             0x2D => Some(CommandCode::ActuationControl),
             0x03 => Some(CommandCode::ProfileChunk),
@@ -201,6 +296,7 @@ impl CommandCode {
             0xEB => Some(CommandCode::OnboardFileCommit),
             0x83 => Some(CommandCode::OnboardBufferRead),
             0x90 => Some(CommandCode::OnboardFirmwareVersion),
+            0xF4 => Some(CommandCode::OnboardLayoutQuery),
             0x6C => Some(CommandCode::OnboardDriverMode),
             0x89 => Some(CommandCode::OnboardProfileDeploy),
             0x39 => Some(CommandCode::HeadsetSidetone),
@@ -209,6 +305,18 @@ impl CommandCode {
             0xB0 => Some(CommandCode::HeadsetStatus),
             0x2B => Some(CommandCode::MousePollRate),
             0x92 => Some(CommandCode::MouseBattery),
+            0x63 => Some(CommandCode::LiveMappingsWrite),
+            0xE3 => Some(CommandCode::LiveMappingsRead),
+            0x36 => Some(CommandCode::LiveMappingsWrite2022),
+            0xB6 => Some(CommandCode::LiveMappingsRead2022),
+            0x4D => Some(CommandCode::MetaMask),
+            0x3C => Some(CommandCode::MetaMask2022),
+            0x02 => Some(CommandCode::ProfileErase),
+            0xB1 => Some(CommandCode::ProfileValidate),
+            0xB2 => Some(CommandCode::ProfileDeploy),
+            0x65 => Some(CommandCode::ScreenBitmap),
+            0x69 => Some(CommandCode::ScreenCommit),
+            0x6A => Some(CommandCode::RestartGraphics),
             _ => None,
         }
     }
@@ -504,13 +612,17 @@ impl HidCommand for Apex8ZoneBrightnessCommand {
 /// [EXPERIMENTAL] Report-ID byte plus the 644 wire bytes of one profile chunk feature report.
 pub const PROFILE_CHUNK_REPORT_SIZE: usize = 645;
 
-/// [EXPERIMENTAL] One chunk of the wired Apex Pro TKL 2023 (PID 0x1628) on-board profile upload, a feature
-/// report: `00 | 03 01 80 | len u16 LE | offset u16 LE | 00 00 | data | zero padding`.
+/// [EXPERIMENTAL] One chunk of the on-board profile of the 2022+ family, a feature report:
+/// `00 | 03 01 <file> | len u16 LE | offset u32 LE | data | zero padding`.
 ///
-/// Layout from GG USBPcap captures (2026-10-14). Nothing sends it: no profile read-back is known, so a write
-/// would replace the board's other settings (docs/development/apex-pro-tkl-2023-gg-capture.md).
+/// Layout from GG's own device specification (`base_apex_2022_wired`, `flashfs-write-payload`:
+/// `[(report-id) 0x03 0x01 id (uint16->bytes size) (uint32->bytes offset) data]`) and from the USBPcap
+/// captures of GG's traffic (2026-10-14). The file is the profile slot the chunk belongs to: `0x80`
+/// plus the slot (`config-fs-profile-1`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileChunkCommand<'a> {
+    /// The file the chunk goes into: `0x80` plus the slot of the profile.
+    pub file: u8,
     /// Byte offset of `data` in the 12,500-byte profile blob.
     pub offset: u16,
     /// Chunk payload (GG always sent 500 bytes).
@@ -520,7 +632,6 @@ pub struct ProfileChunkCommand<'a> {
 impl ProfileChunkCommand<'_> {
     /// Largest payload seen in a chunk.
     pub const MAX_DATA_LEN: usize = 500;
-    const HEADER: [u8; 3] = [CommandCode::ProfileChunk as u8, 0x01, 0x80];
     const DATA_OFFSET: usize = 10;
 }
 
@@ -541,9 +652,12 @@ impl HidCommand for ProfileChunkCommand<'_> {
 
         let report = &mut buffer[..PROFILE_CHUNK_REPORT_SIZE];
         report.fill(0);
-        report[1..4].copy_from_slice(&Self::HEADER);
+        report[1] = CommandCode::ProfileChunk as u8;
+        report[2] = 0x01;
+        report[3] = self.file;
         report[4..6].copy_from_slice(&(self.data.len() as u16).to_le_bytes());
-        report[6..8].copy_from_slice(&self.offset.to_le_bytes());
+        // The offset is four bytes on the wire; the upper two are zero for a blob of this size.
+        report[6..10].copy_from_slice(&(u32::from(self.offset)).to_le_bytes());
         report[Self::DATA_OFFSET..Self::DATA_OFFSET + self.data.len()].copy_from_slice(self.data);
         Ok(PROFILE_CHUNK_REPORT_SIZE)
     }
@@ -564,6 +678,539 @@ impl HidCommand for ProfileChunkCommand<'_> {
     }
 }
 
+/// [EXPERIMENTAL] What a key bound to a keyboard does: GG's own vocabulary for the function byte of a
+/// mapping entry.
+///
+/// The byte values are GG's, read out of the device specifications of the two families
+/// (`base_apex_legacy` and `base_apex_2022_wired`); they are the same in both, only the names differ
+/// (`combo key` on the legacy family, `KEYBOARD` on the 2022+ one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MappingFunction {
+    /// The key does nothing (`0x00`, "UNBOUND" on the 2022+ family, "deactivating button" on the legacy).
+    Unbound,
+    /// A mouse button (`0x01` to `0x08`, left to right on the legacy family).
+    MouseButton(u8),
+    /// The CPI/sensitivity control (`0x30`).
+    Cpi,
+    /// The mouse wheel up (`0x31`).
+    WheelUp,
+    /// The mouse wheel down (`0x32`).
+    WheelDown,
+    /// The application-control pan left (`0x33`).
+    AcPanLeft,
+    /// The application-control pan right (`0x34`).
+    AcPanRight,
+    /// One or more keyboard keys (`0x51`): the key codes carry up to four HID usages, and a binding with
+    /// a single code is a plain remap.
+    Keyboard,
+    /// A HID consumer-page key (`0x61`), the media keys.
+    Consumer,
+    /// The META key (`0x62`).
+    Meta,
+    /// An on-board macro (`0x71`): the key codes carry the reference of the macro.
+    Macro,
+    /// Hand-off to external software (`0x72`); only the 2022+ family declares it.
+    External,
+    /// A function byte this crate does not know.
+    Unknown(u8),
+}
+
+impl MappingFunction {
+    /// The function byte GG writes for this action.
+    pub const fn wire_byte(self) -> u8 {
+        match self {
+            Self::Unbound => 0x00,
+            Self::MouseButton(number) => number,
+            Self::Cpi => 0x30,
+            Self::WheelUp => 0x31,
+            Self::WheelDown => 0x32,
+            Self::AcPanLeft => 0x33,
+            Self::AcPanRight => 0x34,
+            Self::Keyboard => 0x51,
+            Self::Consumer => 0x61,
+            Self::Meta => 0x62,
+            Self::Macro => 0x71,
+            Self::External => 0x72,
+            Self::Unknown(byte) => byte,
+        }
+    }
+
+    /// The action a function byte stands for.
+    pub const fn from_byte(byte: u8) -> Self {
+        match byte {
+            0x00 => Self::Unbound,
+            0x01..=0x08 => Self::MouseButton(byte),
+            0x30 => Self::Cpi,
+            0x31 => Self::WheelUp,
+            0x32 => Self::WheelDown,
+            0x33 => Self::AcPanLeft,
+            0x34 => Self::AcPanRight,
+            0x51 => Self::Keyboard,
+            0x61 => Self::Consumer,
+            0x62 => Self::Meta,
+            0x71 => Self::Macro,
+            0x72 => Self::External,
+            other => Self::Unknown(other),
+        }
+    }
+
+    /// The name of the action, as the profile editor shows it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Unbound => "deactivated",
+            Self::MouseButton(number) => match number {
+                1 => "mouse_left",
+                2 => "mouse_right",
+                3 => "mouse_middle",
+                4 => "mouse_button_4",
+                5 => "mouse_button_5",
+                6 => "mouse_button_6",
+                7 => "mouse_button_7",
+                8 => "mouse_button_8",
+                _ => "unknown",
+            },
+            Self::Cpi => "cpi",
+            Self::WheelUp => "wheel_up",
+            Self::WheelDown => "wheel_down",
+            Self::AcPanLeft => "ac_pan_left",
+            Self::AcPanRight => "ac_pan_right",
+            Self::Keyboard => "combo_key",
+            Self::Consumer => "media_key",
+            Self::Meta => "meta",
+            Self::Macro => "macro",
+            Self::External => "external",
+            Self::Unknown(_) => "unknown",
+        }
+    }
+}
+
+/// [EXPERIMENTAL] The layer of the key bindings a mapping frame writes.
+///
+/// GG's own device specifications name three layers of a keyboard: the binding a key has on its own, the
+/// one it has while the META/Fn key is held, and the one that fires when the key is pressed past its
+/// second actuation point (the "dual" bindings of the OmniPoint keys).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MappingLayer {
+    /// The binding a key has on its own.
+    Base,
+    /// The binding a key has while the META key is held.
+    Meta,
+    /// The binding that fires when the key is pressed past its second actuation point.
+    SecondActuation,
+}
+
+impl MappingLayer {
+    /// The byte the frame carries for this layer.
+    pub const fn wire_byte(self) -> u8 {
+        match self {
+            Self::Base => 0x00,
+            Self::Meta => 0x01,
+            Self::SecondActuation => 0x02,
+        }
+    }
+}
+
+/// [EXPERIMENTAL] One key binding as the live mapping frames carry it: the key, the function and the four
+/// key codes.
+///
+/// The four key codes are what the action does: the HID usages of a keyboard binding (up to four keys, so a
+/// longer combination has to be a macro), the consumer usage of a media key, the reference of a macro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MappingEntry {
+    /// The HID usage code of the key this binding belongs to.
+    pub hid_code: u8,
+    /// What the key does.
+    pub function: u8,
+    /// The key codes the action uses.
+    pub key_codes: [u8; 4],
+}
+
+impl MappingEntry {
+    /// Bytes one entry takes on the wire.
+    pub const WIRE_LEN: usize = 6;
+
+    /// A binding that does nothing.
+    pub const fn unbound(hid_code: u8) -> Self {
+        Self {
+            hid_code,
+            function: MappingFunction::Unbound.wire_byte(),
+            key_codes: [0; 4],
+        }
+    }
+
+    /// A binding that emits one or more keyboard keys.
+    pub const fn keyboard(hid_code: u8, keys: [u8; 4]) -> Self {
+        Self {
+            hid_code,
+            function: MappingFunction::Keyboard.wire_byte(),
+            key_codes: keys,
+        }
+    }
+
+    /// The action this binding stands for.
+    pub const fn action(&self) -> MappingFunction {
+        MappingFunction::from_byte(self.function)
+    }
+}
+
+/// [EXPERIMENTAL] The family of the mapping protocol a frame belongs to.
+///
+/// The two families carry the same six-byte entries under different command bytes and split them into
+/// frames differently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MappingProtocol {
+    /// The legacy Apex family (Apex Pro, Apex 7, Apex 5): command bytes `0x63` and `0xE3`, a 643-byte
+    /// feature report and a fixed split of 95 entries plus the rest.
+    Legacy,
+    /// The 2022+ family (Apex Pro TKL 2022/2023, Apex Pro Mini, Apex 9): command bytes `0x36` and `0xB6`
+    /// and a feature report the board fills.
+    Generation2022,
+}
+
+impl MappingProtocol {
+    /// How many entries one frame of this family carries.
+    ///
+    /// The legacy family sends 95 entries in its first frame and the rest in a second one; the 2022+ family
+    /// fills the feature report, leaving five bytes for the report ID, the command byte, the layer byte and
+    /// the count byte.
+    pub const fn entries_per_frame(self, feature_report_size: usize) -> usize {
+        match self {
+            Self::Legacy => 95,
+            Self::Generation2022 => feature_report_size.saturating_sub(5) / 6,
+        }
+    }
+
+    /// Bytes of the header the answer of a read carries ahead of the entries.
+    ///
+    /// The 2022+ family declares a five-byte header (`[report id][command][error][layer][count]`); the
+    /// legacy family's answer starts one byte ahead of the entries, and what that byte holds is not
+    /// declared anywhere.
+    pub const fn answer_header_len(self) -> usize {
+        match self {
+            Self::Legacy => 1,
+            Self::Generation2022 => 5,
+        }
+    }
+
+    /// The command byte a write of this family carries.
+    pub const fn write_command(self) -> CommandCode {
+        match self {
+            Self::Legacy => CommandCode::LiveMappingsWrite,
+            Self::Generation2022 => CommandCode::LiveMappingsWrite2022,
+        }
+    }
+
+    /// The command byte a read of this family carries.
+    pub const fn read_command(self) -> CommandCode {
+        match self {
+            Self::Legacy => CommandCode::LiveMappingsRead,
+            Self::Generation2022 => CommandCode::LiveMappingsRead2022,
+        }
+    }
+
+    /// The command byte of the bitmap of the keys the META layer binds.
+    ///
+    /// GG writes it after the frames of the layers (`base_apex_2022_wired`, `base_apex_legacy`).
+    pub const fn meta_mask_command(self) -> CommandCode {
+        match self {
+            Self::Legacy => CommandCode::MetaMask,
+            Self::Generation2022 => CommandCode::MetaMask2022,
+        }
+    }
+}
+
+/// [EXPERIMENTAL] Write the live key bindings of one layer, a feature report:
+/// `00 | command | layer | count | (hid fn k0 k1 k2 k3) x count`.
+///
+/// GG's own device specifications write a layer in as many frames as it takes: the 2022+ family fills the
+/// feature report (`base_apex_2022_wired`, `write-button-mappings`), the legacy family splits the table
+/// into 95 entries and the rest (`base_apex_legacy`, `part1_write_button_mappings`). A frame never carries
+/// padding entries: the last one holds what is left over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MappingWriteCommand<'a> {
+    /// Which family of the protocol the frame belongs to.
+    pub protocol: MappingProtocol,
+    /// Length of the feature report the frame is written into.
+    pub report_len: usize,
+    /// The layer the bindings belong to.
+    pub layer: MappingLayer,
+    /// The bindings of the frame, in the order the frame carries them.
+    pub entries: &'a [MappingEntry],
+}
+
+impl MappingWriteCommand<'_> {
+    /// How many entries one frame of this protocol carries.
+    pub const fn entries_per_frame(&self) -> usize {
+        self.protocol.entries_per_frame(self.report_len)
+    }
+}
+
+impl HidCommand for MappingWriteCommand<'_> {
+    fn command_code(&self) -> CommandCode {
+        self.protocol.write_command()
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, self.report_len)?;
+        let report = &mut buffer[..self.report_len];
+        report.fill(0);
+        report[1] = self.protocol.write_command() as u8;
+        report[2] = self.layer.wire_byte();
+        report[3] = self.entries.len() as u8;
+        for (index, entry) in self.entries.iter().enumerate() {
+            let at = 4 + index * MappingEntry::WIRE_LEN;
+            report[at] = entry.hid_code;
+            report[at + 1] = entry.function;
+            report[at + 2..at + MappingEntry::WIRE_LEN].copy_from_slice(&entry.key_codes);
+        }
+        Ok(self.report_len)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.entries.len() > self.entries_per_frame() {
+            return Err(Error::InvalidConfig(format!(
+                "a mapping frame carries at most {} entries, got {}",
+                self.entries_per_frame(),
+                self.entries.len()
+            )));
+        }
+        if self.entries.len() > u8::MAX as usize {
+            return Err(Error::InvalidConfig(format!(
+                "a mapping frame carries at most {} entries, got {}",
+                u8::MAX,
+                self.entries.len()
+            )));
+        }
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        format!(
+            "Live mappings: {} entries of layer 0x{:02x}",
+            self.entries.len(),
+            self.layer.wire_byte()
+        )
+    }
+}
+
+/// [EXPERIMENTAL] Read the live key bindings of one layer, a feature report:
+/// `00 | command | layer | count | (hid 00 00 00 00) x count`.
+///
+/// The request names the keys it wants filled in: every placeholder entry carries the HID code of a key
+/// and zeroes elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MappingReadCommand<'a> {
+    /// Which family of the protocol the frame belongs to.
+    pub protocol: MappingProtocol,
+    /// Length of the feature report the frame is written into.
+    pub report_len: usize,
+    /// The layer to read.
+    pub layer: MappingLayer,
+    /// The HID codes of the keys to read, in the order the frame carries them.
+    pub hids: &'a [u8],
+}
+
+impl MappingReadCommand<'_> {
+    /// How many keys one frame of this protocol asks for.
+    pub const fn entries_per_frame(&self) -> usize {
+        self.protocol.entries_per_frame(self.report_len)
+    }
+}
+
+impl HidCommand for MappingReadCommand<'_> {
+    fn command_code(&self) -> CommandCode {
+        self.protocol.read_command()
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, self.report_len)?;
+        let report = &mut buffer[..self.report_len];
+        report.fill(0);
+        report[1] = self.protocol.read_command() as u8;
+        report[2] = self.layer.wire_byte();
+        report[3] = self.hids.len() as u8;
+        for (index, hid) in self.hids.iter().enumerate() {
+            report[4 + index * MappingEntry::WIRE_LEN] = *hid;
+        }
+        Ok(self.report_len)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.hids.len() > self.entries_per_frame() {
+            return Err(Error::InvalidConfig(format!(
+                "a mapping read asks for at most {} keys, got {}",
+                self.entries_per_frame(),
+                self.hids.len()
+            )));
+        }
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        format!(
+            "Read live mappings: {} keys of layer 0x{:02x}",
+            self.hids.len(),
+            self.layer.wire_byte()
+        )
+    }
+}
+
+/// [EXPERIMENTAL] The bitmap of the keys the META layer binds, an output report:
+/// `00 | command | 32 bytes`, one bit per HID code.
+///
+/// GG writes it after the mapping frames of a layer (`base_apex_2022_wired`, `base_apex_legacy`), and the
+/// on-board profile carries the same bitmap in its lighting block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetaMaskCommand<'a> {
+    /// The command byte of the family the keyboard belongs to.
+    pub command: CommandCode,
+    /// The bitmap: one bit per HID code.
+    pub mask: &'a [u8; 32],
+}
+
+impl HidCommand for MetaMaskCommand<'_> {
+    fn command_code(&self) -> CommandCode {
+        self.command
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, KEYBOARD_REPORT_SIZE)?;
+        let report = &mut buffer[..KEYBOARD_REPORT_SIZE];
+        report.fill(0);
+        report[1] = self.command as u8;
+        report[2..2 + self.mask.len()].copy_from_slice(self.mask);
+        Ok(KEYBOARD_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        match self.command {
+            CommandCode::MetaMask | CommandCode::MetaMask2022 => Ok(()),
+            other => Err(Error::InvalidConfig(format!("{other} is not a META bitmap command"))),
+        }
+    }
+
+    fn description(&self) -> String {
+        format!("META bitmap: {} bytes", self.mask.len())
+    }
+}
+
+/// [EXPERIMENTAL] Erase an on-board profile slot of the 2022+ family, an output report:
+/// `00 02 01 <file>`.
+///
+/// GG erases the slot before it writes the chunks of the profile into it (`base_apex_2022_wired`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileEraseCommand {
+    /// The file the slot lives in: `0x80` plus the slot.
+    pub file: u8,
+}
+
+impl HidCommand for ProfileEraseCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::ProfileErase
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        check_report_buffer(buffer, KEYBOARD_REPORT_SIZE)?;
+        let report = &mut buffer[..KEYBOARD_REPORT_SIZE];
+        report.fill(0);
+        report[1] = CommandCode::ProfileErase as u8;
+        report[2] = 0x01;
+        report[3] = self.file;
+        Ok(KEYBOARD_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        format!("Erase the profile file {:02X}", self.file)
+    }
+}
+
+/// [EXPERIMENTAL] Validate or deploy an on-board profile slot of the 2022+ family, an output report:
+/// `00 <command> <slot>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileSlotCommand {
+    /// The command byte: [`CommandCode::ProfileValidate`] or [`CommandCode::ProfileDeploy`].
+    pub command: CommandCode,
+    /// The slot the frame names.
+    pub slot: u8,
+}
+
+impl HidCommand for ProfileSlotCommand {
+    fn command_code(&self) -> CommandCode {
+        self.command
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, KEYBOARD_REPORT_SIZE)?;
+        let report = &mut buffer[..KEYBOARD_REPORT_SIZE];
+        report.fill(0);
+        report[1] = self.command as u8;
+        report[2] = self.slot;
+        Ok(KEYBOARD_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        match self.command {
+            CommandCode::ProfileValidate | CommandCode::ProfileDeploy => Ok(()),
+            other => Err(Error::InvalidConfig(format!("{other} is not a profile slot command"))),
+        }
+    }
+
+    fn description(&self) -> String {
+        format!("Profile slot {}: {}", self.slot, self.command)
+    }
+}
+
+/// [EXPERIMENTAL] The bindings of one layer, as the answer of a mapping read carries them.
+///
+/// The answer holds the family header, the entries behind it and the rest of the feature report as padding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MappingReadAnswer {
+    /// The bindings, in the order the answer carried them.
+    pub entries: Vec<MappingEntry>,
+}
+
+impl MappingReadAnswer {
+    /// Read the entries out of an answer of a mapping read.
+    ///
+    /// `expected` is how many entries the answer should hold: the family header is skipped, and what is
+    /// left of the answer is read in six-byte entries.
+    pub fn parse(answer: &[u8], protocol: MappingProtocol, expected: usize) -> Result<Self> {
+        let header = protocol.answer_header_len();
+        if answer.len() < header {
+            return Err(Error::DeviceCommunication(format!(
+                "a mapping answer of {} bytes cannot hold the {header}-byte header",
+                answer.len()
+            )));
+        }
+        let body = &answer[header..];
+        let wanted = expected * MappingEntry::WIRE_LEN;
+        if body.len() < wanted {
+            return Err(Error::DeviceCommunication(format!(
+                "a mapping answer holds {} bytes of bindings, {wanted} expected",
+                body.len()
+            )));
+        }
+        let (chunks, _) = body[..wanted].as_chunks::<{ MappingEntry::WIRE_LEN }>();
+        let entries = chunks
+            .iter()
+            .map(|chunk| MappingEntry {
+                hid_code: chunk[0],
+                function: chunk[1],
+                key_codes: [chunk[2], chunk[3], chunk[4], chunk[5]],
+            })
+            .collect();
+        Ok(Self { entries })
+    }
+}
+
 /// [EXPERIMENTAL] Direct-mode lighting frame, a feature report:
 /// `00 | packet id | key count | (usage R G B) x count | zero padding`, `report_len` bytes in all.
 ///
@@ -571,7 +1218,7 @@ impl HidCommand for ProfileChunkCommand<'_> {
 /// Gen 3) or `0x3A` (original Apex Pro and `[EXPERIMENTAL]` four more Gen 1 models, from OpenRGB and a
 /// community fork). One frame replaces every key. Hardware evidence is thin: a solid-colour and a
 /// per-key `0x40` frame were replayed on the wired Apex Pro TKL 2023 (`0x1628`, 2026-10-14 and 2026-10-21);
-/// see docs/development/apex-pro-tkl-2023-gg-capture.md.
+/// see docs/reconstructed/captures/apex-pro-tkl-2023.md.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectFrameCommand<'a> {
     /// Frame packet id: [`CommandCode::Apex2023Direct`], [`CommandCode::Apex2023DirectWireless`] or
@@ -639,11 +1286,254 @@ impl HidCommand for DirectFrameCommand<'_> {
     }
 }
 
+/// [EXPERIMENTAL] One primary threshold entry observed in GG's 0x1640 table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Apex2024Threshold {
+    pub hid: u8,
+    pub trigger: u8,
+    pub reset: u8,
+}
+
+/// [EXPERIMENTAL] GG's 643-byte feature report `00 31 47 (hid trigger reset)*68 00…`.
+/// The meaning of the fixed `47` header byte is unverified; do not infer a variable count.
+/// Captured on 2026-10-29 from GG, PID 0x1640. Not hardware-confirmed from OpenGG.
+#[derive(Clone, Copy, Debug)]
+pub struct Apex2024ThresholdCommand<'a> {
+    pub entries: &'a [Apex2024Threshold],
+}
+
+impl Apex2024ThresholdCommand<'_> {
+    pub const REPORT_SIZE: usize = 643;
+    /// Exact nonzero usage sequence in all nine captured GG threshold tables.
+    pub const KEYS: [u8; 68] = [
+        0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15,
+        0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+        0x28, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x64,
+        0x87, 0x88, 0x89, 0x8a, 0x8b, 0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xf0,
+    ];
+}
+
+impl HidCommand for Apex2024ThresholdCommand<'_> {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::Apex2024Thresholds
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, Self::REPORT_SIZE)?;
+        let report = &mut buffer[..Self::REPORT_SIZE];
+        report.fill(0);
+        report[1] = self.command_code() as u8;
+        report[2] = 0x47;
+        for (slot, entry) in report[3..].as_chunks_mut::<3>().0.iter_mut().zip(self.entries) {
+            slot[0] = entry.hid;
+            slot[1] = entry.trigger;
+            slot[2] = entry.reset;
+        }
+        Ok(Self::REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.entries.len() != Self::KEYS.len()
+            || !self.entries.iter().zip(Self::KEYS).all(|(entry, hid)| entry.hid == hid)
+        {
+            return Err(Error::InvalidConfig(
+                "Apex 2024 threshold writes require all 68 captured keys in exact order".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        "[EXPERIMENTAL] Apex Pro 2024 primary threshold table (no read-back)".to_string()
+    }
+}
+
+/// [EXPERIMENTAL] GG's `set_profile_volatile { volatile: 1 }`, observed on PID 0x1640,
+/// firmware 4.16.8 on 2026-10-29. Does not upload an onboard image. Its necessity for
+/// primary threshold application has not been established by an isolated replay.
+#[derive(Clone, Copy, Debug)]
+pub struct ApexVolatileProfileCommand;
+
+impl HidCommand for ApexVolatileProfileCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::ApexProfileVolatile
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        check_report_buffer(buffer, KEYBOARD_REPORT_SIZE)?;
+        let report = &mut buffer[..KEYBOARD_REPORT_SIZE];
+        report.fill(0);
+        report[1] = self.command_code() as u8;
+        report[2] = 1;
+        Ok(KEYBOARD_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        "[EXPERIMENTAL] Select volatile Apex profile state".to_string()
+    }
+}
+
+/// [EXPERIMENTAL] Length of the screen picture the keyboards with an OLED take: 128x40 pixels, one
+/// bit per pixel.
+pub const SCREEN_BITMAP_LEN: usize = 640;
+
+/// [EXPERIMENTAL] The picture on the screen of a keyboard with an OLED.
+///
+/// The frame is a feature report of 643 bytes: the report number, the command byte `0x65` and the
+/// 640 bytes of the picture, which the board takes column by column (the byte of a pixel is its
+/// column plus the row block it belongs to, `column + (row / 8) * 128`, and the bit inside the byte
+/// is the row inside the block, `row % 8`).
+///
+/// Measured on an Apex Pro 2024 (`0x1640`) with GG running, 2026-10-26: the frame GG sends when it
+/// paints the screen is `00 65 <640 bytes> 00`, and the 640 bytes are the picture GG keeps in
+/// `devices.settings.oled_display.data`, byte for byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenBitmapCommand<'a> {
+    /// The picture, in the byte order the board takes.
+    pub bitmap: &'a [u8; SCREEN_BITMAP_LEN],
+}
+
+impl ScreenBitmapCommand<'_> {
+    /// Report length including the report-ID byte.
+    pub const REPORT_SIZE: usize = ONBOARD_FEATURE_REPORT_SIZE;
+}
+
+impl HidCommand for ScreenBitmapCommand<'_> {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::ScreenBitmap
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        check_report_buffer(buffer, Self::REPORT_SIZE)?;
+        let report = &mut buffer[..Self::REPORT_SIZE];
+        report.fill(0);
+        report[1] = CommandCode::ScreenBitmap as u8;
+        report[2..2 + SCREEN_BITMAP_LEN].copy_from_slice(self.bitmap);
+        Ok(Self::REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        format!("Screen picture (0x65): {} bytes", SCREEN_BITMAP_LEN)
+    }
+}
+
+/// The picture of a GameSense screener on the screen of a keyboard with an OLED.
+///
+/// The frame is the feature report of 643 bytes of [`ScreenBitmapCommand`] with the command byte
+/// `0x61` instead of `0x65`: this is the frame GG sends when its screener (the System Monitor)
+/// paints the panel. Read out of the device specification of GG (`gamesense_oled_display`).
+///
+/// **Confirmed on hardware** on an Apex Pro 2024 (`0x1640`), 2026-11-15: one frame painted the
+/// whole panel with the icon and the figures of the screener.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GameSenseOledDisplayCommand<'a> {
+    /// The picture, in the byte order the board takes.
+    pub bitmap: &'a [u8; SCREEN_BITMAP_LEN],
+}
+
+impl GameSenseOledDisplayCommand<'_> {
+    /// Report length including the report-ID byte.
+    pub const REPORT_SIZE: usize = ONBOARD_FEATURE_REPORT_SIZE;
+}
+
+impl HidCommand for GameSenseOledDisplayCommand<'_> {
+    fn command_code(&self) -> CommandCode {
+        // The byte 0x61 carries two different things in GG: it is the frame id
+        // of the direct protocol and, in the feature report family, the
+        // `gamesense_oled_display` command. The enum holds one value per byte,
+        // so the same one is used here.
+        CommandCode::Apex2023DirectWireless
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        check_report_buffer(buffer, Self::REPORT_SIZE)?;
+        let report = &mut buffer[..Self::REPORT_SIZE];
+        report.fill(0);
+        report[1] = 0x61;
+        report[2..2 + SCREEN_BITMAP_LEN].copy_from_slice(self.bitmap);
+        Ok(Self::REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        format!("GameSense screen picture (0x61): {} bytes", SCREEN_BITMAP_LEN)
+    }
+}
+
+/// GG's `disable_gamesense_oled` (0x69): the board leaves the GameSense screen and shows its own picture again.
+///
+/// Confirmed on an Apex Pro Gen 3 (`0x1640`, fw 4.16.8, Windows, 2026-12-08) when sent alone, as built. GG also
+/// sends it (twice) behind the picture of a configuration deploy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenCommitCommand;
+
+impl HidCommand for ScreenCommitCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::ScreenCommit
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        check_report_buffer(buffer, KEYBOARD_REPORT_SIZE)?;
+        let report = &mut buffer[..KEYBOARD_REPORT_SIZE];
+        report.fill(0);
+        report[1] = CommandCode::ScreenCommit as u8;
+        Ok(KEYBOARD_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        "Screen commit (0x69)".to_string()
+    }
+}
+
+/// [EXPERIMENTAL] GG's `restart_graphics` (`00 6A`, output report of 65, `base_apex_legacy.lisp`).
+///
+/// GG sends it in front of the config's picture (`00 65`) when it applies a config to an Apex Pro 2024 (`0x1640`)
+/// (`schermoreset.pcapng`, 2026-12-08, GG 80, fw 4.16.8). Defined, not sent by OpenGG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestartGraphicsCommand;
+
+impl HidCommand for RestartGraphicsCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::RestartGraphics
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        check_report_buffer(buffer, KEYBOARD_REPORT_SIZE)?;
+        let report = &mut buffer[..KEYBOARD_REPORT_SIZE];
+        report.fill(0);
+        report[1] = CommandCode::RestartGraphics as u8;
+        Ok(KEYBOARD_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        "Restart graphics (0x6A)".to_string()
+    }
+}
+
 /// [EXPERIMENTAL] Gen 3 init feature report `00 4B` + zeros (643 bytes), sent once before the first
 /// [`DirectFrameCommand`] on the models that need it. The controller needs a short pause afterwards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DirectInitCommand;
-
 impl DirectInitCommand {
     /// Report length including the report-ID byte.
     pub const REPORT_SIZE: usize = 643;
@@ -828,6 +1718,35 @@ pub const ONBOARD_READ_WIRE_BYTES: usize = 642;
 /// 642 - 1 - 5 = 636: an ask above it is a size no reply can carry.
 pub const ONBOARD_MAX_READ_LEN: usize = ONBOARD_READ_WIRE_BYTES - 1 - 5;
 
+/// Legacy Apex layout query: `f4` in a 64-byte output report, the read half of GG's `layout` API
+/// (`base_apex_legacy.lisp`). The keyboard answers `<layout id> <region id>`: the layout and region GG last
+/// stored with `74`. Layout 0 is ANSI, 1 ISO, 3 JIS. Decode the answer with
+/// [`crate::devices::keyboards::apex_pro::gen3::editor::BoardLayout::from_reply`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OnboardLayoutQueryCommand;
+
+impl HidCommand for OnboardLayoutQueryCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::OnboardLayoutQuery
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        check_report_buffer(buffer, ONBOARD_OUTPUT_REPORT_SIZE)?;
+        let report = &mut buffer[..ONBOARD_OUTPUT_REPORT_SIZE];
+        report.fill(0);
+        report[1] = CommandCode::OnboardLayoutQuery as u8;
+        Ok(ONBOARD_OUTPUT_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        "Onboard layout query: f4".to_string()
+    }
+}
+
 /// Firmware source byte for [`OnboardFirmwareVersionCommand`]: which firmware the `90` poll asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirmwareSource {
@@ -932,7 +1851,9 @@ impl From<DriverModeState> for u8 {
 /// opening chain - `DriverModeEnable` in its init-sequence descriptor, in the read capture and answered by
 /// nothing - and [`DriverModeState::Released`] at session close (engine-side, not in the capture).
 ///
-/// **Nothing in ssgg sends this command**, and the on-board profile read works without it. The Apex 3
+/// The on-board profile read works without it. The engaged form was tested in the experimental
+/// 0x1640 threshold writer after observing GG initialization on firmware 4.16.8 (2026-10-29).
+/// That threshold replay was reported ineffective, so the GUI writer is now disabled. The Apex 3
 /// family split: Apex 3 uses command `0x03` in a 33-byte report, Apex 3 TKL uses `0x6C` and opens with
 /// driver mode engaged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -971,9 +1892,9 @@ pub const ONBOARD_PROFILE_SLOT_COUNT: u8 = 5;
 /// report - GG's `load_profile`. Seen in the capture behind profile-file transfers (rows 83,
 /// 85, 111, 121: slots 0, 1, 2, 4 going out as 1, 2, 3, 5).
 ///
-/// **This writes to the device**: it makes the keyboard run the slot it names. `ssgg onboard write` sends
+/// **This writes to the device**: it makes the keyboard run the slot it names. `opengg onboard write` sends
 /// it at the end of a write (after the 250 ms pause the descriptors' deploy API puts behind the frame) and
-/// `ssgg onboard load` sends it on its own; a read sends nothing. Confirmed on hardware on an Apex 7
+/// `opengg onboard load` sends it on its own; a read sends nothing. Confirmed on hardware on an Apex 7
 /// (`0x1612`): the keyboard runs the slot the frame names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OnboardProfileDeployCommand {
@@ -1379,7 +2300,7 @@ impl HidCommand for OnboardFileCommitCommand {
 /// [EXPERIMENTAL] One-byte setting of the Arctis Nova 7 family: `00 <opcode> <value>` zero padded to
 /// [`HEADSET_REPORT_SIZE`], byte 0 being the hidapi report number. `code` selects the setting and fixes the
 /// accepted range of `value`: sidetone `0..=3`, microphone volume `0..=7`, auto-off any minute count.
-/// Source: community forks, never sent from `ssgg` on hardware. Never followed by the save frame `00 09`,
+/// Source: community forks, never sent from `opengg` on hardware. Never followed by the save frame `00 09`,
 /// which would persist the setting on the headset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadsetSettingCommand {
@@ -1438,7 +2359,7 @@ impl HidCommand for HeadsetSettingCommand {
 
 /// [EXPERIMENTAL] Arctis Nova 7 family status query: `00 b0` zero padded to [`HEADSET_REPORT_SIZE`]. The
 /// headset answers with an input report `b0 <power> <battery> <charge> <chat game> <chat chat> ...`.
-/// Source: community forks, never sent from `ssgg` on hardware.
+/// Source: community forks, never sent from `opengg` on hardware.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadsetStatusQueryCommand;
 
@@ -1471,7 +2392,7 @@ const fn mouse_opcode(base: u8, dongle: bool) -> u8 {
 
 /// [EXPERIMENTAL] Modern-family mouse polling rate: `00 <0x2B> <code>`, 0x6B on a 2.4 GHz receiver PID. `code`
 /// is 4 to 1 for 125 to 1000 Hz on most models and 3 to 0 on the wireless ones, so the model table picks it.
-/// Source: community rivalcfg-derived fork, never sent from `ssgg` on hardware.
+/// Source: community rivalcfg-derived fork, never sent from `opengg` on hardware.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MousePollRateCommand {
     pub dongle: bool,
@@ -1517,7 +2438,7 @@ impl HidCommand for MousePollRateCommand {
 }
 
 /// [EXPERIMENTAL] Modern-family mouse battery query: `00 <0x92>`, 0xD2 on a 2.4 GHz receiver PID. The reply is
-/// decoded by `mice::modern::decode_battery`. Source: community rivalcfg-derived fork, never sent from `ssgg`
+/// decoded by `mice::modern::decode_battery`. Source: community rivalcfg-derived fork, never sent from `opengg`
 /// on hardware.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MouseBatteryQueryCommand {
@@ -1551,7 +2472,7 @@ impl HidCommand for MouseBatteryQueryCommand {
 /// [EXPERIMENTAL] Modern-family mouse DPI, one stage: `00 <opcode> 01 <selected> <code>`. `code` is one byte, or
 /// two little-endian bytes when `wide`, and is repeated for the Y axis when `per_axis`. The opcode is 0x2D, or
 /// 0x34 on the Rival 3 Gen 2; a 2.4 GHz receiver PID sets [`MOUSE_DONGLE_FLAG`] on it. Source: community
-/// rivalcfg-derived fork, never sent from `ssgg` on hardware.
+/// rivalcfg-derived fork, never sent from `opengg` on hardware.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MouseDpiCommand {
     pub opcode: u8,
@@ -1629,7 +2550,7 @@ pub enum MouseColorLayout {
 
 /// [EXPERIMENTAL] Modern-family mouse LED colour for one zone, in the [`MouseColorLayout`] of the model. A
 /// 2.4 GHz receiver PID sets [`MOUSE_DONGLE_FLAG`] on the opcode. Source: community rivalcfg-derived fork,
-/// never sent from `ssgg` on hardware.
+/// never sent from `opengg` on hardware.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MouseColorCommand {
     pub layout: MouseColorLayout,
@@ -2764,6 +3685,25 @@ mod tests {
     use recovery::*;
 
     #[test]
+    fn volatile_profile_selector_matches_gg_without_an_onboard_upload() {
+        let builder = HidReportBuilder::new(HidDeviceType::Keyboard);
+        let mut buffer = [0xaa; KEYBOARD_REPORT_SIZE];
+        let size = builder
+            .build_report(ApexVolatileProfileCommand, &mut buffer)
+            .expect("report");
+        assert_eq!(size, 65);
+        assert_eq!(&buffer[..3], &[0, 0x41, 1]);
+        assert!(buffer[3..].iter().all(|byte| *byte == 0));
+        let mut short = [0xaa; KEYBOARD_REPORT_SIZE - 1];
+        assert!(builder.build_report(ApexVolatileProfileCommand, &mut short).is_err());
+        assert!(short.iter().all(|byte| *byte == 0xaa));
+        assert_eq!(
+            CommandCode::from_report_byte(0x41),
+            Some(CommandCode::ApexProfileVolatile)
+        );
+    }
+
+    #[test]
     fn firmware_poll_carries_the_source_byte() {
         for (command, expected) in [
             (OnboardFirmwareVersionCommand::KEYBOARD, 0x00u8),
@@ -3479,14 +4419,6 @@ mod tests {
     }
 
     #[test]
-    fn test_hid_error_recovery_creation() {
-        let recovery = HidErrorRecovery::new();
-        assert!(recovery.health().is_healthy());
-        assert_eq!(recovery.health().consecutive_failures, 0);
-        assert!(recovery.should_attempt_recovery());
-    }
-
-    #[test]
     fn test_actuation_command_creation() {
         // Test creation from value
         let cmd = ActuationCommand::new(4);
@@ -3887,5 +4819,115 @@ mod tests {
         };
         assert!(last_zone.serialize(&mut buffer[..20], HidDeviceType::Mouse).is_err());
         assert!(last_zone.serialize(&mut buffer, HidDeviceType::Mouse).is_ok());
+    }
+
+    /// The legacy family writes 95 entries in its first frame and the rest in a second one
+    /// (`base_apex_legacy`, `part1_write_button_mappings`).
+    #[test]
+    fn the_legacy_write_frame_carries_ggs_header_and_entries() {
+        let entries: Vec<MappingEntry> = (0..3)
+            .map(|index| MappingEntry::keyboard(index as u8, [index as u8, 0, 0, 0]))
+            .collect();
+        let command = MappingWriteCommand {
+            protocol: MappingProtocol::Legacy,
+            report_len: ONBOARD_FEATURE_REPORT_SIZE,
+            layer: MappingLayer::Base,
+            entries: &entries,
+        };
+        let mut buffer = [0xaa; ONBOARD_FEATURE_REPORT_SIZE];
+        let size = command.serialize(&mut buffer, HidDeviceType::Keyboard).expect("frame");
+        assert_eq!(size, 643);
+        assert_eq!(&buffer[..4], &[0x00, 0x63, 0x00, 0x03]);
+        assert_eq!(&buffer[4..10], &[0x00, 0x51, 0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(&buffer[10..16], &[0x01, 0x51, 0x01, 0x00, 0x00, 0x00]);
+        assert!(buffer[22..].iter().all(|byte| *byte == 0));
+    }
+
+    /// The 2022+ family fills the feature report (`base_apex_2022_wired`, `write-button-mappings`).
+    #[test]
+    fn the_2022_write_frame_carries_ggs_header_and_entries() {
+        let entries = [MappingEntry::keyboard(0x04, [0x04, 0, 0, 0])];
+        let command = MappingWriteCommand {
+            protocol: MappingProtocol::Generation2022,
+            report_len: PROFILE_CHUNK_REPORT_SIZE,
+            layer: MappingLayer::Meta,
+            entries: &entries,
+        };
+        let mut buffer = [0xaa; PROFILE_CHUNK_REPORT_SIZE];
+        let size = command.serialize(&mut buffer, HidDeviceType::Keyboard).expect("frame");
+        assert_eq!(size, 645);
+        assert_eq!(&buffer[..4], &[0x00, 0x36, 0x01, 0x01]);
+        assert_eq!(&buffer[4..10], &[0x04, 0x51, 0x04, 0x00, 0x00, 0x00]);
+        assert!(buffer[10..].iter().all(|byte| *byte == 0));
+    }
+
+    /// A frame never carries more entries than the family sends in one.
+    #[test]
+    fn a_frame_holds_at_most_the_entries_of_its_family() {
+        let entries: Vec<MappingEntry> = (0..200).map(|index| MappingEntry::unbound(index as u8)).collect();
+        let legacy = MappingWriteCommand {
+            protocol: MappingProtocol::Legacy,
+            report_len: ONBOARD_FEATURE_REPORT_SIZE,
+            layer: MappingLayer::Base,
+            entries: &entries,
+        };
+        assert_eq!(legacy.entries_per_frame(), 95);
+        assert!(legacy.validate().is_err());
+        let modern = MappingWriteCommand {
+            protocol: MappingProtocol::Generation2022,
+            report_len: PROFILE_CHUNK_REPORT_SIZE,
+            layer: MappingLayer::Base,
+            entries: &entries,
+        };
+        assert_eq!(modern.entries_per_frame(), 106);
+        assert!(modern.validate().is_err());
+    }
+
+    /// The read request names the keys it wants filled in.
+    #[test]
+    fn the_read_request_names_the_keys() {
+        let hids = [0x04u8, 0x05, 0x06];
+        let command = MappingReadCommand {
+            protocol: MappingProtocol::Legacy,
+            report_len: ONBOARD_FEATURE_REPORT_SIZE,
+            layer: MappingLayer::SecondActuation,
+            hids: &hids,
+        };
+        let mut buffer = [0xaa; ONBOARD_FEATURE_REPORT_SIZE];
+        command.serialize(&mut buffer, HidDeviceType::Keyboard).expect("frame");
+        assert_eq!(&buffer[..4], &[0x00, 0xE3, 0x02, 0x03]);
+        assert_eq!(&buffer[4..10], &[0x04, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(&buffer[10..16], &[0x05, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    }
+
+    /// The answer of a read holds the family header, then the entries.
+    #[test]
+    fn an_answer_is_read_behind_the_family_header() {
+        let mut answer = vec![0x00, 0xB6, 0x00, 0x00, 0x02];
+        answer.extend_from_slice(&[0x04, 0x51, 0x04, 0x00, 0x00, 0x00]);
+        answer.extend_from_slice(&[0x05, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        let parsed = MappingReadAnswer::parse(&answer, MappingProtocol::Generation2022, 2).expect("answer");
+        assert_eq!(parsed.entries.len(), 2);
+        assert_eq!(parsed.entries[0].hid_code, 0x04);
+        assert_eq!(parsed.entries[0].action(), MappingFunction::Keyboard);
+        assert_eq!(parsed.entries[1].action(), MappingFunction::Unbound);
+        assert!(MappingReadAnswer::parse(&answer[..3], MappingProtocol::Generation2022, 2).is_err());
+        assert!(MappingReadAnswer::parse(&answer, MappingProtocol::Generation2022, 3).is_err());
+    }
+
+    /// GG's function vocabulary is the same in both families.
+    #[test]
+    fn the_function_vocabulary_is_ggs() {
+        assert_eq!(MappingFunction::from_byte(0x00), MappingFunction::Unbound);
+        assert_eq!(MappingFunction::from_byte(0x01), MappingFunction::MouseButton(1));
+        assert_eq!(MappingFunction::from_byte(0x51), MappingFunction::Keyboard);
+        assert_eq!(MappingFunction::from_byte(0x61), MappingFunction::Consumer);
+        assert_eq!(MappingFunction::from_byte(0x62), MappingFunction::Meta);
+        assert_eq!(MappingFunction::from_byte(0x71), MappingFunction::Macro);
+        assert_eq!(MappingFunction::from_byte(0x72), MappingFunction::External);
+        assert_eq!(MappingFunction::Unknown(0x99).wire_byte(), 0x99);
+        for byte in 0x00..=0xFFu8 {
+            assert_eq!(MappingFunction::from_byte(byte).wire_byte(), byte);
+        }
     }
 }

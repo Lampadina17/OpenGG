@@ -23,7 +23,7 @@ use super::remapper::{Effect, KeyEvent, KeyValue, Remapper, RemapperConfig};
 use crate::STEELSERIES_VENDOR_ID;
 use crate::error::{Error, Result};
 
-pub const VIRTUAL_DEVICE_NAME: &str = "ssgg virtual keyboard";
+pub const VIRTUAL_DEVICE_NAME: &str = "opengg virtual keyboard";
 
 /// Longest the loop sleeps in poll, so the stop flag is noticed promptly.
 const POLL_SLICE: Duration = Duration::from_millis(100);
@@ -51,14 +51,43 @@ fn translate(event_type: u16, code: u16, value: i32) -> Option<KeyEvent> {
 fn to_input_events(effects: &[Effect]) -> Vec<InputEvent> {
     effects
         .iter()
-        .map(|e| InputEvent::new(EventType::KEY.0, e.key.code(), e.value.to_evdev()))
+        .filter_map(|effect| match effect {
+            Effect::Key(event) => Some(InputEvent::new(
+                EventType::KEY.0,
+                event.key.code(),
+                event.value.to_evdev(),
+            )),
+            Effect::Command(_) => None,
+        })
         .collect()
+}
+
+/// Run the commands the remapper asked for.
+///
+/// A command is GG's "Launch Application" and its OS shortcuts: the remapper runs the program and
+/// forgets it. The output goes nowhere, so a command that talks does not disturb the terminal.
+fn run_commands(effects: &[Effect]) {
+    for effect in effects {
+        let Effect::Command(command) = effect else {
+            continue;
+        };
+        let started = std::process::Command::new(&command.program)
+            .args(&command.args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        match started {
+            Ok(_) => info!("ran {}", command.program),
+            Err(error) => warn!("cannot run {}: {error}", command.program),
+        }
+    }
 }
 
 fn comm_error(context: &str, e: io::Error) -> Error {
     if e.kind() == io::ErrorKind::PermissionDenied {
         Error::PermissionDenied(format!(
-            "{context}: {e} (install assets/70-steelseries.rules and assets/ssgg-uinput.conf, and join the input group)"
+            "{context}: {e} (install assets/70-steelseries.rules and assets/opengg-uinput.conf, and join the input group)"
         ))
     } else {
         Error::DeviceCommunication(format!("{context}: {e}"))
@@ -93,9 +122,16 @@ impl Session {
         if effects.is_empty() {
             return Ok(());
         }
+        // A command runs before the key events of the same batch: a command that starts a program
+        // should see the keyboard in the state the key press left it in.
+        run_commands(effects);
+        let events = to_input_events(effects);
+        if events.is_empty() {
+            return Ok(());
+        }
         // emit() terminates the batch with SYN_REPORT.
         self.virt
-            .emit(&to_input_events(effects))
+            .emit(&events)
             .map_err(|e| comm_error("writing to the virtual device", e))
     }
 

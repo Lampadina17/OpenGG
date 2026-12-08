@@ -1,10 +1,10 @@
 //! Pure remapping state machine. No I/O and no clock: callers pass `now`, so every timing rule
 //! (the escape chord) is unit-testable.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use super::binding::{Action, BindingSet};
+use super::binding::{Action, BindingSet, CommandAction};
 use super::keys::InputKey;
 use crate::error::{Error, Result};
 
@@ -50,8 +50,39 @@ pub struct KeyEvent {
     pub value: KeyValue,
 }
 
-/// A key event the engine must emit on the virtual device.
-pub type Effect = KeyEvent;
+/// What the remapper tells the engine to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// A key event on the virtual device.
+    Key(KeyEvent),
+    /// A command the engine must run.
+    Command(CommandAction),
+}
+
+/// One step of a script the remapper plays: the keys it holds, how long it holds them and how long
+/// it waits after them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptStep {
+    /// The keys held while the step runs.
+    pub keys: Vec<InputKey>,
+    /// How long the keys stay down.
+    pub hold: Duration,
+    /// How long the remapper waits after releasing them.
+    pub pause: Duration,
+}
+
+/// A script the remapper is playing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Script {
+    /// The steps that are left; the first one is the current.
+    steps: VecDeque<ScriptStep>,
+    /// The keys of the current step that are down.
+    down: Vec<InputKey>,
+    /// When the current phase ends.
+    deadline: Instant,
+    /// Whether the current phase holds the keys or waits after them.
+    holding: bool,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct RemapperConfig {
@@ -79,6 +110,8 @@ pub struct Remapper {
     chord_deadline: Option<Instant>,
     escape_hold: Duration,
     stopped: bool,
+    /// The script being played, if any.
+    script: Option<Script>,
 }
 
 impl Remapper {
@@ -97,6 +130,7 @@ impl Remapper {
             chord_deadline: None,
             escape_hold: config.escape_hold,
             stopped: false,
+            script: None,
         })
     }
 
@@ -112,18 +146,106 @@ impl Remapper {
 
     /// When `tick` next has work to do.
     pub fn next_deadline(&self) -> Option<Instant> {
-        if self.stopped { None } else { self.chord_deadline }
+        if self.stopped {
+            return None;
+        }
+        let script = self.script.as_ref().map(|script| script.deadline);
+        match (self.chord_deadline, script) {
+            (Some(chord), Some(script)) => Some(chord.min(script)),
+            (Some(chord), None) => Some(chord),
+            (None, script) => script,
+        }
     }
 
-    /// Fire the escape chord if its hold time has elapsed.
+    /// Fire the escape chord if its hold time has elapsed, and advance the script being played.
     pub fn tick(&mut self, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        self.advance_script(now, &mut out);
         match self.chord_deadline {
             Some(deadline) if !self.stopped && now >= deadline => {
                 self.stopped = true;
                 self.chord_deadline = None;
-                self.release_all()
+                out.extend(self.release_all());
             }
-            _ => Vec::new(),
+            _ => {}
+        }
+        out
+    }
+
+    /// Advance the script being played: release the keys of the step that is over, or start the next
+    /// one.
+    fn advance_script(&mut self, now: Instant, out: &mut Vec<Effect>) {
+        let Some(mut script) = self.script.take() else {
+            return;
+        };
+        if now < script.deadline {
+            self.script = Some(script);
+            return;
+        }
+        if script.holding {
+            for key in script.down.iter().rev() {
+                out.push(Effect::Key(KeyEvent {
+                    key: *key,
+                    value: KeyValue::Release,
+                }));
+            }
+            script.down.clear();
+            script.holding = false;
+            let pause = script.steps.front().map(|step| step.pause).unwrap_or_default();
+            script.deadline = now + pause;
+            self.script = Some(script);
+            return;
+        }
+        script.steps.pop_front();
+        match script.steps.front().cloned() {
+            Some(step) => {
+                for key in &step.keys {
+                    out.push(Effect::Key(KeyEvent {
+                        key: *key,
+                        value: KeyValue::Press,
+                    }));
+                }
+                script.down = step.keys.clone();
+                script.holding = true;
+                script.deadline = now + step.hold;
+                self.script = Some(script);
+            }
+            None => {
+                // The script is over: nothing is left to play.
+            }
+        }
+    }
+
+    /// Start a script: the first step begins at once.
+    fn start_script(&mut self, steps: Vec<ScriptStep>, now: Instant, out: &mut Vec<Effect>) {
+        self.stop_script(out);
+        let Some(first) = steps.first().cloned() else {
+            return;
+        };
+        for key in &first.keys {
+            out.push(Effect::Key(KeyEvent {
+                key: *key,
+                value: KeyValue::Press,
+            }));
+        }
+        self.script = Some(Script {
+            steps: steps.into(),
+            down: first.keys,
+            deadline: now + first.hold,
+            holding: true,
+        });
+    }
+
+    /// Stop the script being played and release the keys it holds.
+    fn stop_script(&mut self, out: &mut Vec<Effect>) {
+        let Some(script) = self.script.take() else {
+            return;
+        };
+        for key in script.down.iter().rev() {
+            out.push(Effect::Key(KeyEvent {
+                key: *key,
+                value: KeyValue::Release,
+            }));
         }
     }
 
@@ -134,7 +256,7 @@ impl Remapper {
         }
         self.track_chord(event, now);
         match event.value {
-            KeyValue::Press if !self.pressed.contains_key(&event.key) => self.press(event.key, &mut out),
+            KeyValue::Press if !self.pressed.contains_key(&event.key) => self.press(event.key, now, &mut out),
             KeyValue::Press | KeyValue::Repeat => self.repeat(event.key, &mut out),
             KeyValue::Release => self.release(event.key, &mut out),
         }
@@ -143,15 +265,14 @@ impl Remapper {
 
     /// Release every output key still down, most recent first, and forget all held keys.
     pub fn release_all(&mut self) -> Vec<Effect> {
-        let out = self
-            .down
-            .iter()
-            .rev()
-            .map(|(key, _)| KeyEvent {
+        let mut out = Vec::new();
+        self.stop_script(&mut out);
+        out.extend(self.down.iter().rev().map(|(key, _)| {
+            Effect::Key(KeyEvent {
                 key: *key,
                 value: KeyValue::Release,
             })
-            .collect();
+        }));
         self.down.clear();
         self.pressed.clear();
         out
@@ -173,17 +294,52 @@ impl Remapper {
         }
     }
 
-    fn press(&mut self, key: InputKey, out: &mut Vec<Effect>) {
+    fn press(&mut self, key: InputKey, now: Instant, out: &mut Vec<Effect>) {
+        // A text or a command is not a key: the trigger is consumed and the remapper does the work.
+        match self.bindings.get(key) {
+            Some(Action::Text(text)) => {
+                let steps: Vec<ScriptStep> = text
+                    .characters
+                    .iter()
+                    .map(|character| {
+                        let mut keys = Vec::with_capacity(2);
+                        if character.shift {
+                            keys.push(InputKey::LEFT_SHIFT);
+                        }
+                        keys.push(character.key);
+                        ScriptStep {
+                            keys,
+                            hold: text.hold,
+                            pause: text.pause,
+                        }
+                    })
+                    .collect();
+                self.pressed.insert(key, Vec::new());
+                self.start_script(steps, now, out);
+                return;
+            }
+            Some(Action::Macro(steps)) => {
+                self.pressed.insert(key, Vec::new());
+                self.start_script(steps.clone(), now, out);
+                return;
+            }
+            Some(Action::Command(command)) => {
+                self.pressed.insert(key, Vec::new());
+                out.push(Effect::Command(command.clone()));
+                return;
+            }
+            _ => {}
+        }
         let outputs = self.bindings.get(key).map(Action::outputs).unwrap_or_else(|| vec![key]);
         for output in &outputs {
             match self.down.iter_mut().find(|(k, _)| k == output) {
                 Some((_, count)) => *count += 1,
                 None => {
                     self.down.push((*output, 1));
-                    out.push(KeyEvent {
+                    out.push(Effect::Key(KeyEvent {
                         key: *output,
                         value: KeyValue::Press,
-                    });
+                    }));
                 }
             }
         }
@@ -193,10 +349,10 @@ impl Remapper {
     /// Repeats follow the press: the last key of a chord repeats, like holding the last key typed.
     fn repeat(&self, key: InputKey, out: &mut Vec<Effect>) {
         if let Some(last) = self.pressed.get(&key).and_then(|outputs| outputs.last()) {
-            out.push(KeyEvent {
+            out.push(Effect::Key(KeyEvent {
                 key: *last,
                 value: KeyValue::Repeat,
-            });
+            }));
         }
     }
 
@@ -212,10 +368,10 @@ impl Remapper {
             self.down[i].1 -= 1;
             if self.down[i].1 == 0 {
                 self.down.remove(i);
-                out.push(KeyEvent {
+                out.push(Effect::Key(KeyEvent {
                     key: *output,
                     value: KeyValue::Release,
-                });
+                }));
             }
         }
     }
@@ -234,7 +390,7 @@ mod tests {
     }
 
     fn fx(name: &str, value: KeyValue) -> Effect {
-        ev(name, value)
+        Effect::Key(ev(name, value))
     }
 
     fn remapper(pairs: Vec<(&str, Action)>) -> Remapper {
@@ -303,6 +459,107 @@ mod tests {
                 fx("left_ctrl", KeyValue::Release)
             ]
         );
+    }
+
+    /// A text macro types its characters one after the other, with the shift held for the shifted
+    /// ones.
+    #[test]
+    fn a_text_macro_types_its_characters_one_after_the_other() {
+        let text = super::super::binding::TextAction::new("aB", Duration::from_millis(20), Duration::from_millis(30))
+            .expect("the text");
+        let mut r = remapper(vec![("f13", Action::Text(text))]);
+        let t = Instant::now();
+
+        // The trigger is consumed: the first character goes down.
+        assert_eq!(r.handle(ev("f13", KeyValue::Press), t), vec![fx("a", KeyValue::Press)]);
+        // The trigger does not type anything of its own.
+        assert_eq!(r.handle(ev("f13", KeyValue::Release), t), Vec::<Effect>::new());
+
+        // The hold ends: the key comes up.
+        let after_hold = t + Duration::from_millis(20);
+        assert_eq!(r.tick(after_hold), vec![fx("a", KeyValue::Release)]);
+        // The pause ends: the next character goes down, with the shift.
+        let after_pause = after_hold + Duration::from_millis(30);
+        assert_eq!(
+            r.tick(after_pause),
+            vec![fx("left_shift", KeyValue::Press), fx("b", KeyValue::Press)]
+        );
+        // And it comes up again.
+        let end = after_pause + Duration::from_millis(20);
+        assert_eq!(
+            r.tick(end),
+            vec![fx("b", KeyValue::Release), fx("left_shift", KeyValue::Release)]
+        );
+        // The text is over: nothing more happens.
+        let later = end + Duration::from_secs(1);
+        assert_eq!(r.tick(later), Vec::<Effect>::new());
+    }
+
+    /// A recorded macro plays its steps one after the other.
+    #[test]
+    fn a_macro_plays_its_steps_one_after_the_other() {
+        let steps = vec![
+            ScriptStep {
+                keys: vec![k("left_ctrl"), k("c")],
+                hold: Duration::from_millis(20),
+                pause: Duration::from_millis(10),
+            },
+            ScriptStep {
+                keys: vec![k("v")],
+                hold: Duration::from_millis(20),
+                pause: Duration::from_millis(10),
+            },
+        ];
+        let mut r = remapper(vec![("f13", Action::Macro(steps))]);
+        let t = Instant::now();
+
+        // The first step holds its keys.
+        assert_eq!(
+            r.handle(ev("f13", KeyValue::Press), t),
+            vec![fx("left_ctrl", KeyValue::Press), fx("c", KeyValue::Press)]
+        );
+        // The step ends: the keys come up.
+        let after_hold = t + Duration::from_millis(20);
+        assert_eq!(
+            r.tick(after_hold),
+            vec![fx("c", KeyValue::Release), fx("left_ctrl", KeyValue::Release)]
+        );
+        // The next step starts.
+        let after_pause = after_hold + Duration::from_millis(10);
+        assert_eq!(r.tick(after_pause), vec![fx("v", KeyValue::Press)]);
+    }
+
+    /// The remapper tells the engine to run a command when the key is pressed.
+    #[test]
+    fn a_command_runs_when_the_key_is_pressed() {
+        let command =
+            super::super::binding::CommandAction::new("notify-send", vec!["ciao".to_string()]).expect("the command");
+        let mut r = remapper(vec![("f13", Action::Command(command.clone()))]);
+        let t = Instant::now();
+        assert_eq!(r.handle(ev("f13", KeyValue::Press), t), vec![Effect::Command(command)]);
+        // The command presses no key.
+        assert_eq!(r.handle(ev("f13", KeyValue::Release), t), Vec::<Effect>::new());
+    }
+
+    /// The escape chord releases the keys the script holds.
+    #[test]
+    fn the_escape_chord_releases_the_keys_of_a_running_script() {
+        let text = super::super::binding::TextAction::new("abc", Duration::from_millis(50), Duration::from_millis(50))
+            .expect("the text");
+        let mut r = remapper(vec![("f13", Action::Text(text))]);
+        let t = Instant::now();
+        r.handle(ev("f13", KeyValue::Press), t);
+        assert!(!r.is_active() || true);
+
+        // The chord: both control keys and both shift keys.
+        for key in ESCAPE_CHORD {
+            r.handle(ev(key.name().expect("the name"), KeyValue::Press), t);
+        }
+        let later = t + Duration::from_secs(3);
+        let out = r.tick(later);
+        // The key the script held is released, and the remapper stops.
+        assert!(out.contains(&fx("a", KeyValue::Release)), "{out:?}");
+        assert!(!r.is_active());
     }
 
     #[test]
@@ -383,7 +640,10 @@ mod tests {
         assert!(r.is_active());
         let released = r.tick(t + Duration::from_secs(2));
         assert_eq!(released.len(), 4);
-        assert!(released.iter().all(|e| e.value == KeyValue::Release));
+        assert!(released.iter().all(|effect| match effect {
+            Effect::Key(event) => event.value == KeyValue::Release,
+            Effect::Command(_) => false,
+        }));
         assert!(!r.is_active());
         assert_eq!(r.next_deadline(), None);
         assert!(

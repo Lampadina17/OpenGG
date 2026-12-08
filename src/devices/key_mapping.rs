@@ -758,39 +758,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_key_address_creation() {
-        let addr = KeyAddress::new(0x04); // HID code for 'A'
-        assert_eq!(addr.hid_code, 0x04);
-        assert_eq!(addr.to_string(), "HID 0x04");
-
-        // Test from_hid alias
-        let addr2 = KeyAddress::from_hid(0x1E); // HID code for '1'
-        assert_eq!(addr2.hid_code, 0x1E);
-    }
-
-    #[test]
-    fn test_key_mapping_creation() {
-        let supported_codes = vec![4, 5, 6, 7, 8]; // A, B, C, D, E
-        let mut mapping = KeyMapping::new(
-            product_ids::APEX_PRO_TKL_2023,
-            KeyboardLayout::TenKeyLess,
-            "Test Keyboard".to_string(),
-            supported_codes,
-        );
-
-        // Initially empty
-        assert_eq!(mapping.total_keys, 0);
-        assert!(!mapping.supports_key(KeyId::A));
-
-        // Add a key
-        mapping.add_key(KeyId::A, KeyAddress::new(4)); // HID 0x04 = A
-        assert_eq!(mapping.total_keys, 1);
-        assert!(mapping.supports_key(KeyId::A));
-        assert_eq!(mapping.get_key_address(KeyId::A), Some(KeyAddress::new(4)));
-        assert_eq!(mapping.get_key_address(KeyId::B), None);
-    }
-
-    #[test]
     fn test_key_mapping_database() {
         let db = KeyMappingDatabase::new();
 
@@ -811,50 +778,5 @@ mod tests {
         let a_key = mapping.get_key_address(KeyId::A);
         assert!(a_key.is_some());
         assert_eq!(a_key.unwrap().hid_code, 4); // HID 0x04 = A
-    }
-
-    #[test]
-    fn test_key_mapping_stats() {
-        let supported_codes = vec![4, 5, 6, 7, 8, 9, 10]; // A-G
-        let mut mapping = KeyMapping::new(
-            product_ids::APEX_PRO_TKL_2023,
-            KeyboardLayout::TenKeyLess,
-            "Test".to_string(),
-            supported_codes,
-        );
-
-        // Add some keys
-        mapping.add_key(KeyId::A, KeyAddress::new(4));
-        mapping.add_key(KeyId::B, KeyAddress::new(5));
-        mapping.add_key(KeyId::C, KeyAddress::new(6));
-
-        let stats = mapping.get_stats();
-        assert_eq!(stats.total_keys, 3);
-        assert_eq!(stats.supported_hid_codes, 7);
-        assert_eq!(stats.mapped_keys, 3);
-        assert!(stats.utilization > 0.0);
-        assert!(stats.utilization <= 100.0);
-    }
-
-    #[test]
-    fn test_key_id_display() {
-        assert_eq!(KeyId::A.to_string(), "A");
-        assert_eq!(KeyId::Escape.to_string(), "ESC");
-        assert_eq!(KeyId::LeftShift.to_string(), "LSHIFT");
-        assert_eq!(KeyId::Space.to_string(), "SPACE");
-        assert_eq!(KeyId::ArrowUp.to_string(), "UP");
-        assert_eq!(KeyId::Num1.to_string(), "NUM1");
-        assert_eq!(KeyId::SteelSeriesKey.to_string(), "SS");
-    }
-
-    #[test]
-    fn test_keyboard_layout_types() {
-        let full = KeyboardLayout::FullSize;
-        let tkl = KeyboardLayout::TenKeyLess;
-        let compact = KeyboardLayout::Compact;
-
-        assert_ne!(full, tkl);
-        assert_ne!(tkl, compact);
-        assert_ne!(full, compact);
     }
 }

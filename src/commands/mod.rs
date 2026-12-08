@@ -1,11 +1,21 @@
 //! Command handlers split out of `main.rs`: the families that change rarely.
 
+#[cfg(all(windows, feature = "gui"))]
+mod app;
 mod diagnostics;
+#[cfg(feature = "gui")]
 mod gui;
 mod onboard;
 mod performance;
+mod screen;
+mod stats;
 
+#[cfg(all(windows, feature = "gui"))]
+pub(crate) use app::cmd_app;
 pub(crate) use diagnostics::{cmd_bug_report, cmd_hid_logs, cmd_status, cmd_validate};
+#[cfg(feature = "gui")]
 pub(crate) use gui::cmd_gui;
 pub(crate) use onboard::cmd_onboard;
 pub(crate) use performance::{cmd_performance, cmd_test_device, cmd_verify_performance};
+pub(crate) use screen::cmd_screen;
+pub(crate) use stats::cmd_stats;

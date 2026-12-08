@@ -1,7 +1,7 @@
+use opengg::devices::hid_reports::{PerKeyAddressingMode, PerKeyRgbCommand};
+use opengg::devices::key_mapping::KeyAddress;
+use opengg::rgb::Color;
 use std::time::Instant;
-use steelseries_gg::devices::hid_reports::{PerKeyAddressingMode, PerKeyRgbCommand};
-use steelseries_gg::devices::key_mapping::KeyAddress;
-use steelseries_gg::rgb::Color;
 
 pub fn fragment_into_reports_original(cmd: &PerKeyRgbCommand) -> Vec<PerKeyRgbCommand> {
     let mut fragments = Vec::new();

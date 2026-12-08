@@ -91,7 +91,7 @@ impl HidDiagnostics {
 
         // Create timestamped filename
         let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S");
-        let filename = format!("ssgg_hid_diagnostics_{}.log", timestamp);
+        let filename = format!("opengg_hid_diagnostics_{}.log", timestamp);
         let filepath = log_dir.join(filename);
 
         // Securely open file for writing
@@ -428,4 +428,32 @@ where
         let mut diag = mutex.lock();
         func(&mut diag)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HidDiagnostics;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn diagnostic_log_is_created_in_private_directory() {
+        let dir = tempdir().unwrap();
+        let log_dir = dir.path().join("logs");
+        let path = log_dir.join("diagnostics.log");
+        let diag = HidDiagnostics::new(true);
+        let file = diag.open_secure_log(&path).unwrap();
+
+        assert!(path.is_file());
+        assert_eq!(fs::read_dir(&log_dir).unwrap().count(), 1);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(&log_dir).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+
+        drop(file);
+    }
 }

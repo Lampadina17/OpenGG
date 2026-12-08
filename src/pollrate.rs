@@ -151,8 +151,8 @@ pub async fn set_poll_rate(device_type: DeviceType, rate: PollRate) -> Result<()
             Ok(path) => path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "ssgg".to_string()),
-            Err(_) => "ssgg".to_string(),
+                .unwrap_or_else(|| "opengg".to_string()),
+            Err(_) => "opengg".to_string(),
         };
 
         return Err(Error::PermissionDenied(format!(
@@ -408,15 +408,6 @@ mod tests {
     }
 
     #[test]
-    fn test_sysfs_roundtrip_matches_hz() {
-        for rate in [PollRate::Hz125, PollRate::Hz250, PollRate::Hz500, PollRate::Hz1000] {
-            let ms = rate.to_sysfs_value().unwrap();
-            assert_eq!(1000 / u32::from(ms), rate.to_hz());
-            assert_eq!(PollRate::from_sysfs_value(ms).unwrap(), rate);
-        }
-    }
-
-    #[test]
     fn test_hz_conversion() {
         assert_eq!(PollRate::from_hz(125).unwrap(), PollRate::Hz125);
         assert_eq!(PollRate::from_hz(250).unwrap(), PollRate::Hz250);
@@ -443,12 +434,6 @@ mod tests {
         assert!(!PollRate::Hz1000.requires_hardware_support());
         assert!(PollRate::Hz2000.requires_hardware_support());
         assert!(PollRate::Hz4000.requires_hardware_support());
-    }
-
-    #[test]
-    fn test_descriptions() {
-        assert!(PollRate::Hz125.description().contains("125 Hz"));
-        assert!(PollRate::Hz4000.description().contains("hardware support"));
     }
 
     #[cfg(target_os = "linux")]

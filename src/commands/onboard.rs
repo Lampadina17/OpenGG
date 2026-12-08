@@ -1,8 +1,8 @@
-use steelseries_gg::devices::DeviceManager;
-use steelseries_gg::devices::keyboards::Keyboard;
-use steelseries_gg::devices::keyboards::onboard::OnboardProfileCodec;
-use steelseries_gg::fs_utils::secure_write_async;
-use steelseries_gg::{Error, Result};
+use opengg::devices::DeviceManager;
+use opengg::devices::keyboards::Keyboard;
+use opengg::devices::keyboards::onboard::OnboardProfileCodec;
+use opengg::fs_utils::secure_write_async;
+use opengg::{Error, Result};
 
 use crate::cli::OnboardAction;
 
@@ -12,7 +12,7 @@ use crate::cli::OnboardAction;
 /// speaks is what `Keyboard::onboard_codec` answers, and which one a file belongs to is what the codec
 /// registry answers.
 pub(crate) async fn cmd_onboard(mut manager: Option<&mut DeviceManager>, action: OnboardAction) -> Result<()> {
-    use steelseries_gg::devices::keyboards::onboard::{self as onboard, codec_for_bytes, codec_for_json};
+    use opengg::devices::keyboards::onboard::{self as onboard, codec_for_bytes, codec_for_json};
 
     match action {
         OnboardAction::Read(args) => {
@@ -20,6 +20,7 @@ pub(crate) async fn cmd_onboard(mut manager: Option<&mut DeviceManager>, action:
                 return Err(Error::Other("the on-board profile read needs a device".to_string()));
             };
             let keyboard = select_onboard_keyboard(manager, args.device, "read")?;
+            let _transaction = keyboard.begin_onboard_transaction()?;
             // The selection above picked a keyboard whose codec answers, so asking again cannot fail.
             let Some(codec) = keyboard.onboard_codec() else {
                 return Err(Error::DeviceCommunication(
@@ -85,6 +86,71 @@ pub(crate) async fn cmd_onboard(mut manager: Option<&mut DeviceManager>, action:
                     write_onboard_extra(bin, &image).await?;
                 }
             }
+        }
+
+        OnboardAction::Backup(args) => {
+            use opengg::devices::keyboards::backup;
+
+            let Some(manager) = manager.as_mut() else {
+                return Err(Error::Other("the on-board profile backup needs a device".to_string()));
+            };
+            let keyboard = select_onboard_keyboard(manager, args.device, "backup")?;
+            let _transaction = keyboard.begin_onboard_transaction()?;
+            let Some(codec) = keyboard.onboard_codec() else {
+                return Err(Error::DeviceCommunication(
+                    "the selected keyboard answers no on-board profile codec".to_string(),
+                ));
+            };
+            let label = onboard_device_label(keyboard.as_ref());
+            let product_id = keyboard.info().product_id;
+            if product_id != opengg::devices::product_ids::APEX_PRO_2024 {
+                return Err(Error::Profile(
+                    "backup is restricted to Apex Pro 2024 (0x1640)".to_string(),
+                ));
+            }
+            let product = keyboard.info().name.to_string();
+            println!("backing up every slot of the {label}");
+            println!();
+
+            let mut slots: Vec<(u8, Vec<u8>)> = Vec::new();
+            let mut firmware: Option<String> = None;
+            for slot in 0..codec.config_count() {
+                println!("config {} (slot {slot}): {} pulls of 1024 bytes", slot + 1, args.pulls);
+                let image = keyboard.read_onboard_profile_region(slot, args.pulls).await?;
+                image.validate_raw_record_coverage()?;
+                if args.verify {
+                    let second = keyboard.read_onboard_profile_region(slot, args.pulls).await?;
+                    second.validate_raw_record_coverage()?;
+                    if image.data != second.data {
+                        return Err(Error::Profile(format!(
+                            "slot {slot} was read twice and differs: refusing to write a \
+                             torn backup"
+                        )));
+                    }
+                    println!("  two independent reads agree on {} bytes", image.data.len());
+                }
+                firmware = firmware.or(image.firmware.clone());
+                let entry = backup::classify(&image.data)?;
+                println!(
+                    "  {} bytes, schema 0x{:04X}, sha256 {}",
+                    entry.bytes, entry.schema, entry.sha256
+                );
+                if entry.schema_f {
+                    println!("  schema 0x000F checksum verified at 0x310C");
+                }
+                slots.push((slot, image.data));
+            }
+
+            let manifest = backup::manifest_of(product_id, &product, firmware.as_deref(), args.pulls, &slots)?;
+            backup::write_backup(&args.out, &manifest, &slots)?;
+            println!();
+            println!("backup written to {}", args.out.display());
+            println!(
+                "manifest: {}, {} slot(s), product {product_id:04X}",
+                backup::manifest_path(&args.out).display(),
+                manifest.slots.len()
+            );
+            println!("the backup is off the device: a factory reset cannot erase it");
         }
 
         OnboardAction::Decode(args) => {
@@ -262,6 +328,7 @@ pub(crate) async fn cmd_onboard(mut manager: Option<&mut DeviceManager>, action:
                 return Err(Error::Other("the on-board profile deploy needs a keyboard".to_string()));
             };
             let keyboard = select_onboard_keyboard(manager, args.device, "deploy")?;
+            opengg::devices::keyboards::backup::ensure_deploy_allowed(keyboard.info().product_id)?;
             let Some(codec) = keyboard.onboard_codec() else {
                 return Err(Error::DeviceCommunication(
                     "the selected keyboard answers no on-board profile codec".to_string(),
@@ -275,9 +342,213 @@ pub(crate) async fn cmd_onboard(mut manager: Option<&mut DeviceManager>, action:
                 args.profile
             );
         }
+
+        OnboardAction::Canary(action) => {
+            let Some(manager) = manager.as_mut() else {
+                return Err(Error::Other("the canary needs a keyboard".to_string()));
+            };
+            canary::run(manager, action).await?;
+        }
     }
 
     Ok(())
+}
+
+/// [EXPERIMENTAL] The Apex Pro 2024 canary. Every check lives in
+/// [`opengg::devices::keyboards::apex_pro::gen3::editor`]; this is the sequence and what it prints.
+mod canary {
+    use opengg::devices::DeviceManager;
+    use opengg::devices::keyboards::Keyboard;
+    use opengg::devices::keyboards::apex_pro::gen3::editor::{self as canary, CanaryChange, CanaryPlan, Journal};
+    use opengg::devices::keyboards::apex_pro::gen3::session;
+    use opengg::devices::keyboards::backup::sha256_hex;
+    use opengg::devices::product_ids::APEX_PRO_2024;
+    use opengg::{Error, Result};
+
+    use crate::cli::{CanaryAction, CanaryWriteArgs};
+
+    fn print(line: String) {
+        println!("  {line}");
+    }
+
+    pub(super) async fn run(manager: &mut DeviceManager, action: CanaryAction) -> Result<()> {
+        match action {
+            CanaryAction::Identity(args) => write(manager, &args, CanaryChange::Identity).await,
+            CanaryAction::Remap(args) => {
+                let change = CanaryChange::Remap {
+                    from: parse_key(&args.from)?,
+                    to: parse_key(&args.to)?,
+                };
+                write(manager, &args.write, change).await
+            }
+            CanaryAction::Verify(args) => {
+                let keyboard = open(manager, args.device)?;
+                let _transaction = keyboard.begin_onboard_transaction()?;
+                let (record, verified) = session::verify_journal(keyboard.as_ref(), &args.journal, &mut print).await?;
+                let config = record.slot + 1;
+                match verified {
+                    Ok(()) => {
+                        print_next(&args.journal, config, record.active + 1);
+                        Ok(())
+                    }
+                    Err(summary) => Err(Error::Profile(format!(
+                        "config {config} does not verify ({summary}); it is NOT deployed and must not be"
+                    ))),
+                }
+            }
+            CanaryAction::Load(args) => {
+                let keyboard = open(manager, args.device)?;
+                let _transaction = keyboard.begin_onboard_transaction()?;
+                let slot = slot_of(keyboard.as_ref(), args.config)?;
+                session::activate(keyboard.as_ref(), &args.journal, slot, &mut print).await
+            }
+        }
+    }
+
+    fn print_next(journal: &std::path::Path, config: u8, active: u8) {
+        println!();
+        println!("config {config} is written and NOT deployed. To try it, then go back:");
+        for target in [config, active] {
+            println!(
+                "  opengg onboard canary load --journal \"{}\" --config {target}",
+                journal.display()
+            );
+        }
+    }
+
+    async fn write(manager: &mut DeviceManager, args: &CanaryWriteArgs, change: CanaryChange) -> Result<()> {
+        let keyboard = open(manager, args.device)?;
+        let _transaction = keyboard.begin_onboard_transaction()?;
+        let slot = slot_of(keyboard.as_ref(), args.config)?;
+        let active = slot_of(keyboard.as_ref(), args.active)?;
+        canary::ensure_target(slot, active)?;
+
+        println!("reading config {} (running) twice", args.active);
+        let active_region = canary::read_region(keyboard.as_ref(), active).await?;
+        println!("  {} bytes, sha256 {}", active_region.len(), sha256_hex(&active_region));
+
+        println!("reading config {} (target) twice", args.config);
+        let (first, second) = canary::read_twice(keyboard.as_ref(), slot).await?;
+        let plan = canary::plan(&first, &second, slot, active, change)?;
+        print_plan(&plan, args);
+
+        if !args.yes {
+            println!();
+            println!("dry run: the keyboard was read, nothing was written. Pass --yes to send the plan.");
+            return Ok(());
+        }
+
+        let parent = args.journal_dir.clone().unwrap_or_else(Journal::default_parent);
+        println!();
+        let outcome = session::write_and_verify(keyboard.as_ref(), &plan, &active_region, &parent, &mut print).await?;
+        match outcome.verified {
+            Ok(()) => {
+                print_next(&outcome.journal, args.config, args.active);
+                Ok(())
+            }
+            Err(error) => Err(Error::Profile(format!(
+                "the read-back does not verify: {error}. Config {} is NOT deployed and must not be; the                  keyboard keeps running config {}. Read-backs are kept in the journal: {}",
+                args.config,
+                args.active,
+                outcome.journal.display()
+            ))),
+        }
+    }
+
+    fn print_plan(plan: &CanaryPlan, args: &CanaryWriteArgs) {
+        println!();
+        println!(
+            "plan: config {} (slot {}), running config {} untouched",
+            args.config,
+            plan.slot(),
+            args.active
+        );
+        if matches!(plan.change(), CanaryChange::Identity) {
+            println!("  identity: the bytes read are written back unchanged");
+        }
+        for entry in plan.entries() {
+            println!(
+                "  {}: key {} -> {} (entry {:#06x}: {} -> {})",
+                if entry.meta { "META" } else { "remap" },
+                key_label(entry.hid),
+                key_label(entry.after[1]),
+                entry.offset,
+                canary::hex(&entry.before),
+                canary::hex(&entry.after)
+            );
+        }
+        for point in plan.actuations() {
+            println!(
+                "  actuation: key {} fires/resets {}/{} -> {}/{} (analog index {})",
+                key_label(point.hid),
+                point.before.0,
+                point.before.1,
+                point.after.0,
+                point.after.1,
+                point.index
+            );
+        }
+        let changed = plan.changed_offsets();
+        println!(
+            "  bytes that change: {} {}",
+            changed.len(),
+            changed
+                .iter()
+                .map(|o| format!("{o:#06x}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        println!("  read  sha256 {}", sha256_hex(plan.original()));
+        println!("  write sha256 {}", sha256_hex(plan.image()));
+    }
+
+    fn open(manager: &mut DeviceManager, device: Option<u16>) -> Result<Box<dyn Keyboard>> {
+        let keyboard = super::select_onboard_keyboard(manager, device.or(Some(APEX_PRO_2024)), "canary")?;
+        if keyboard.info().product_id != APEX_PRO_2024 {
+            return Err(Error::Profile(
+                "the canary runs on the Apex Pro 2024 (0x1640) only".to_string(),
+            ));
+        }
+        println!("keyboard: {}", super::onboard_device_label(keyboard.as_ref()));
+        Ok(keyboard)
+    }
+
+    fn slot_of(keyboard: &dyn Keyboard, config: u8) -> Result<u8> {
+        keyboard
+            .onboard_codec()
+            .ok_or_else(|| Error::DeviceCommunication("the keyboard answers no on-board codec".to_string()))?
+            .slot_for_config(config)
+    }
+
+    /// A key as a HID usage: hex (`e5`, `0xE5`) or, with the window built in, its name (`RShft`).
+    fn parse_key(text: &str) -> Result<u8> {
+        let trimmed = text.trim();
+        let digits = trimmed
+            .strip_prefix("0x")
+            .or_else(|| trimmed.strip_prefix("0X"))
+            .unwrap_or(trimmed);
+        if let Ok(code) = u8::from_str_radix(digits, 16) {
+            return Ok(code);
+        }
+        #[cfg(feature = "gui")]
+        if let Some((code, _)) = opengg::gui::tables::named_keys()
+            .into_iter()
+            .find(|(_, name)| name.eq_ignore_ascii_case(trimmed))
+        {
+            return Ok(code);
+        }
+        Err(Error::InvalidConfig(format!(
+            "{text} is not a key: give its HID usage in hex (e5, 0x46) or its name (RShft, PrtSc)"
+        )))
+    }
+
+    fn key_label(code: u8) -> String {
+        #[cfg(feature = "gui")]
+        if let Some((_, name)) = opengg::gui::tables::named_keys().into_iter().find(|(c, _)| *c == code) {
+            return format!("{name} (0x{code:02X})");
+        }
+        format!("0x{code:02X}")
+    }
 }
 
 /// The error every file-only on-board command answers when the build has no family codec registered.
@@ -304,11 +575,11 @@ async fn read_text(path: &std::path::Path) -> Result<String> {
 /// command in those messages. Read, write and deploy all run on the keyboard's own handle, so all three use
 /// this one selection.
 fn select_onboard_keyboard(
-    manager: &mut steelseries_gg::devices::discovery::DeviceManager,
+    manager: &mut opengg::devices::discovery::DeviceManager,
     device: Option<u16>,
     what: &str,
 ) -> Result<Box<dyn Keyboard>> {
-    use steelseries_gg::devices::discovery::OnboardKeyboard;
+    use opengg::devices::discovery::OnboardKeyboard;
 
     match manager
         .open_onboard_keyboard(device)
@@ -319,7 +590,7 @@ fn select_onboard_keyboard(
             Some(pid) => format!(
                 "no keyboard with product ID {pid:04X} answers the on-board profile protocol: the {what} runs \
                  on a keyboard's own handle, only keyboards are candidates, and the only keyboard that answers \
-                 the protocol is the Apex 7 (0x1612), the board it was measured on. `ssgg devices` lists what \
+                 the protocol is the Apex 7 (0x1612), the board it was measured on. `opengg devices` lists what \
                  was found; a keyboard listed there that cannot be opened is one whose control interface \
                  another program holds"
             ),
@@ -370,12 +641,12 @@ fn onboard_json_path(
 
 /// The region a read image carries behind its payload, written beside the image as `<out>.extra.bin`.
 /// The read fills the whole profile region, and only the payload is decoded; this file is the rest of the
-/// region, recorded for a read against GG's capture. Nothing in ssgg decodes these bytes.
+/// region, recorded for a read against GG's capture. Nothing in opengg decodes these bytes.
 async fn write_onboard_extra(
     bin: &std::path::Path,
-    image: &steelseries_gg::devices::keyboards::onboard::ProfileImage,
+    image: &opengg::devices::keyboards::onboard::ProfileImage,
 ) -> Result<()> {
-    let Some(region) = steelseries_gg::devices::keyboards::apex_7_profile::extra_region(&image.data) else {
+    let Some(region) = opengg::devices::keyboards::protocol::macho::profile::extra_region(&image.data) else {
         return Ok(());
     };
     let extra_path = bin.with_extension("extra.bin");
@@ -393,7 +664,7 @@ async fn write_onboard_extra(
 async fn write_onboard_report(
     codec: &dyn OnboardProfileCodec,
     path: Option<&std::path::PathBuf>,
-    image: &steelseries_gg::devices::keyboards::onboard::ProfileImage,
+    image: &opengg::devices::keyboards::onboard::ProfileImage,
 ) -> Result<()> {
     let Some(path) = path else {
         return Ok(());

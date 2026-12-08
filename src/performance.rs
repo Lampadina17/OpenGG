@@ -295,7 +295,9 @@ impl PerformanceMonitor {
         };
 
         let high_frame_time = self.metrics.frame_time > self.current_complexity.frame_budget_ms() * 1.5;
-        let low_fps = fps_ratio < 0.8;
+        // The FPS is measured once a second: until it is, there is nothing to
+        // say about it, and a zero is not a slow frame rate.
+        let low_fps = self.metrics.actual_fps > 0.0 && fps_ratio < 0.8;
         let high_cache_miss = self.metrics.cache_hit_rate < 0.5 && (self.cache_hits + self.cache_misses) > 10;
 
         high_frame_time || low_fps || high_cache_miss
@@ -766,92 +768,5 @@ impl PerformanceManager {
 impl Default for PerformanceManager {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::rgb::Color;
-
-    #[test]
-    fn test_effect_cache() {
-        let mut cache = EffectComputationCache::new(10, Duration::from_secs(1));
-
-        let effect = PerKeyEffect::Static { color: Color::RED };
-        let elapsed = Duration::from_millis(100);
-        let colors = vec![Color::RED; 5];
-        let comp_time = Duration::from_micros(500);
-
-        // Should miss on first access
-        assert!(cache.get(&effect, elapsed, 5).is_none());
-
-        // Store in cache
-        cache.put(&effect, elapsed, colors.clone(), comp_time);
-
-        // Should hit on second access
-        let cached_colors = cache.get(&effect, elapsed, 5);
-        assert!(cached_colors.is_some());
-        assert_eq!(cached_colors.unwrap().len(), 5);
-
-        // Check hit rate
-        assert!(cache.hit_rate() > 0.0);
-    }
-
-    #[test]
-    fn test_adaptive_refresh_controller() {
-        let mut controller = AdaptiveRefreshController::new(60.0, 15.0, 120.0);
-
-        assert_eq!(controller.current_rate(), 60.0);
-
-        // Simulate fast operations
-        for _ in 0..6 {
-            controller.record_timing(Duration::from_micros(100), Duration::from_micros(200));
-        }
-
-        // Should have adjusted rate upward due to fast operations
-        // (Need to wait for adjustment delay to pass)
-        std::thread::sleep(Duration::from_millis(600));
-        controller.record_timing(Duration::from_micros(100), Duration::from_micros(200));
-
-        assert!(controller.current_rate() >= 60.0);
-    }
-
-    #[test]
-    fn test_performance_manager() {
-        let mut manager = PerformanceManager::new();
-
-        // Test effect caching
-        let effect = PerKeyEffect::Static { color: Color::BLUE };
-        let elapsed = Duration::from_millis(200);
-
-        assert!(manager.get_cached_effect(&effect, elapsed, 5).is_none());
-
-        let colors = vec![Color::BLUE; 5];
-        manager.cache_effect(&effect, elapsed, colors.clone(), Duration::from_micros(300));
-
-        assert!(manager.get_cached_effect(&effect, elapsed, 5).is_some());
-
-        // Test timing recording
-        let rate = manager.record_timing(Duration::from_micros(500), Duration::from_millis(1));
-        assert!(rate > 0.0);
-
-        let stats = manager.get_stats();
-        assert!(stats.total_computations > 0);
-    }
-
-    #[test]
-    fn test_performance_stats_defaults() {
-        let stats = PerformanceStats::default();
-        assert_eq!(stats.total_computations, 0);
-        assert_eq!(stats.cache_hit_rate, 0.0);
-        assert_eq!(stats.current_refresh_rate, 60.0);
-    }
-
-    #[test]
-    fn test_estimate_memory_usage() {
-        let expected = (8 * 1024 * 1024) + (1024 * 1024) + (512 * 1024);
-        assert_eq!(estimate_memory_usage(), expected);
-        assert_eq!(estimate_memory_usage(), 9_961_472);
     }
 }

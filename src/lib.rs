@@ -21,16 +21,20 @@ pub mod diagnostics_export;
 pub mod error;
 pub mod fs_utils;
 pub mod gamesense;
-pub mod gui;
 pub mod input;
 pub mod performance;
 pub mod pollrate;
 pub mod profiles;
 pub mod rgb;
+pub mod screen;
+pub mod stats;
 pub mod validation;
 
 #[cfg(any(feature = "audio", feature = "sonar"))]
 pub mod audio;
+
+#[cfg(feature = "gui")]
+pub mod gui;
 
 pub use error::{Error, Result};
 

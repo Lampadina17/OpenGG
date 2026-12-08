@@ -5,12 +5,12 @@
 //! only solid colour and off are offered; per-key requests are refused rather than guessed.
 //! Nothing here sends APPLY (`0x09`) or any save command.
 
-use super::{GenericKeyboard, Keyboard};
 use crate::devices::hid_reports::{
     APEX_M_REPORT_SIZE, APEX_M_SLOT_COUNT, ApexMDirectCommand, ApexMEnableCommand, ApexMEnableStep, HidCommand,
     HidDeviceType,
 };
 use crate::devices::key_mapping::{KeyAddress, KeyId};
+use crate::devices::keyboards::{GenericKeyboard, Keyboard};
 use crate::devices::{Device, DeviceInfo, DeviceType};
 use crate::rgb::Color;
 use crate::{Error, Result};

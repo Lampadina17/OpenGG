@@ -10,24 +10,27 @@
 //!   pulls one slot on the handle the device manager opened. A keyboard that has no on-board profile
 //!   says so by leaving both defaults.
 //! - [`OnboardProfileCodec`] is that family's codec: the file-side work - decode, encode, report JSON,
-//!   dump file names, the text a read and a write plan print - which needs no device, so `ssgg onboard
-//!   decode`, `ssgg onboard encode` and `ssgg onboard write --dry-run` run it on files with no keyboard
+//!   dump file names, the text a read and a write plan print - which needs no device, so `opengg onboard
+//!   decode`, `opengg onboard encode` and `opengg onboard write --dry-run` run it on files with no keyboard
 //!   connected. The bytes it encodes are what `onboard write` sends.
 //!
 //! One keyboard implements them today: `apex_7_profile` (Apex 7, `0x1612`), through
-//! [`Apex7Onboard`](crate::devices::keyboards::apex_7_profile::Apex7Onboard), which
+//! [`Apex7Onboard`](crate::devices::keyboards::protocol::macho::profile::Apex7Onboard), which
 //! [`Apex7`](crate::devices::keyboards::apex_7::Apex7) hands out. The report types below **are** that
 //! layout as data: the next keyboard plugs in by implementing the codec for its own
 //! layout, extending these types where its profile has fields this one has, and registering its codec
 //! in [`codecs`]. `src/main.rs` is written against these interfaces and names no keyboard.
 
-use crate::devices::keyboards::apex_7_profile::{DEVICE_RESOURCE_BUFFER_LEN, PAYLOAD_READ_LEN, PULLS_PER_FILE};
+use crate::devices::keyboards::protocol::macho::profile::{
+    DEVICE_RESOURCE_BUFFER_LEN, PAYLOAD_READ_LEN, PULLS_PER_FILE,
+};
 use crate::error::{Error, Result};
 
-pub use crate::devices::keyboards::apex_7_profile::{
-    KeyMapping, LightingProfile, MacroAction, MacroSummary, OnboardMacro, OnboardProfile, OnboardWriteFrame,
-    OnboardWritePlan, OnboardWriteReportKind, ProfileImage, RapidTap, RapidTapPair, ReadReply, ReadStats, WriteStats,
-    write_plan, write_plan_lines, write_stats,
+pub use crate::devices::keyboards::macros::{MacroEvent, MacroRecord};
+pub use crate::devices::keyboards::protocol::macho::profile::{
+    KeyMapping, LightingProfile, MacroSummary, OnboardMacro, OnboardProfile, OnboardWriteFrame, OnboardWritePlan,
+    OnboardWriteReportKind, ProfileImage, RapidTap, RapidTapPair, ReadReply, ReadStats, WriteStats, write_plan,
+    write_plan_lines, write_stats,
 };
 
 /// A keyboard family's on-board profile codec: everything the protocol does with bytes, with no device.
@@ -41,7 +44,7 @@ pub trait OnboardProfileCodec: Send + Sync {
     /// Number of profile slots the keyboard stores, as GG numbers them: `Config 1 .. Config N`.
     fn config_count(&self) -> u8;
 
-    /// The 0-based slot behind a GG config number, the number `ssgg onboard read --profile` takes.
+    /// The 0-based slot behind a GG config number, the number `opengg onboard read --profile` takes.
     ///
     /// # Errors
     ///
@@ -50,6 +53,17 @@ pub trait OnboardProfileCodec: Send + Sync {
 
     /// Whether this family's layout knows a payload schema word.
     fn knows_schema(&self, schema: u16) -> bool;
+
+    /// The length of a payload of a schema this family knows, in bytes.
+    ///
+    /// The families of the legacy platform share the schema words but not the layout: the Apex 7
+    /// carries the Rapid Tap block in its schema B, the Apex Pro family does not. A payload is read
+    /// with the family whose length it has.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::Error::Profile`] for a schema this family does not know.
+    fn payload_len(&self, schema: u16) -> Result<usize>;
 
     /// Bytes one key-mapping entry occupies in this layout.
     fn mapping_len(&self) -> usize;
@@ -69,7 +83,7 @@ pub trait OnboardProfileCodec: Send + Sync {
     /// layout cannot write faithfully.
     fn encode_json(&self, text: &str) -> Result<Vec<u8>>;
 
-    /// A decoded profile as the JSON report `ssgg onboard decode` writes.
+    /// A decoded profile as the JSON report `opengg onboard decode` writes.
     ///
     /// # Errors
     ///
@@ -103,7 +117,7 @@ pub trait OnboardProfileCodec: Send + Sync {
         ]
     }
 
-    /// Tally of a write plan's frames: the counts `ssgg onboard write` reports after a finished write.
+    /// Tally of a write plan's frames: the counts `opengg onboard write` reports after a finished write.
     #[must_use]
     fn write_stats(&self, plan: &OnboardWritePlan) -> WriteStats {
         write_stats(plan)
@@ -117,7 +131,7 @@ pub trait OnboardProfileCodec: Send + Sync {
         [0x88, 0x05]
     }
 
-    /// A read image as the JSON read record `ssgg onboard read --report` writes.
+    /// A read image as the JSON read record `opengg onboard read --report` writes.
     ///
     /// # Errors
     ///
@@ -140,7 +154,7 @@ pub trait OnboardProfileCodec: Send + Sync {
     /// The lines describing one decoded profile.
     fn profile_lines(&self, profile: &OnboardProfile) -> Vec<String>;
 
-    /// The result of comparing encoded bytes with a profile file, as `ssgg onboard encode --check` prints
+    /// The result of comparing encoded bytes with a profile file, as `opengg onboard encode --check` prints
     /// it. A read image is longer than the payload it carries, so what is compared is the payload and the
     /// bytes behind it are named.
     fn check_lines(&self, encoded: &[u8], reference: &[u8], path: &str) -> Vec<String>;
@@ -155,7 +169,10 @@ pub trait OnboardProfileCodec: Send + Sync {
 /// [`Keyboard::onboard_codec`](crate::devices::keyboards::Keyboard::onboard_codec).
 #[must_use]
 pub fn codecs() -> Vec<&'static dyn OnboardProfileCodec> {
-    vec![&crate::devices::keyboards::apex_7_profile::Apex7Onboard]
+    vec![
+        &crate::devices::keyboards::protocol::macho::profile::Apex7Onboard,
+        &crate::devices::keyboards::protocol::macho::profile::ApexProOnboard,
+    ]
 }
 
 /// The codec of the family that knows a payload schema word.
@@ -172,9 +189,16 @@ pub fn default_codec() -> Option<&'static dyn OnboardProfileCodec> {
 }
 
 /// Payload bytes as a decode report, with the family that knows the schema word inside them.
+///
+/// The families of the legacy platform share the schema words but not the payload layout, so the
+/// family whose payload length the bytes have is the one that reads them.
 #[must_use]
 pub fn codec_for_bytes(data: &[u8]) -> Option<&'static dyn OnboardProfileCodec> {
-    codec_for_schema(schema_of(data)).or_else(default_codec)
+    let schema = schema_of(data);
+    let by_length = codecs()
+        .into_iter()
+        .find(|codec| codec.knows_schema(schema) && codec.payload_len(schema).is_ok_and(|len| len == data.len()));
+    by_length.or_else(|| codec_for_schema(schema)).or_else(default_codec)
 }
 
 /// A decode report JSON as payload bytes, with the family that knows the `schema` field inside it.
@@ -245,7 +269,7 @@ mod tests {
 
     #[test]
     fn codec_registry_answers_the_family_that_knows_a_schema() {
-        use crate::devices::keyboards::apex_7_profile::{SCHEMA_A, SCHEMA_B};
+        use crate::devices::keyboards::protocol::macho::profile::{SCHEMA_A, SCHEMA_B};
 
         for schema in [SCHEMA_A, SCHEMA_B] {
             let codec = codec_for_schema(schema).expect("the Apex 7 codec knows its schema words");

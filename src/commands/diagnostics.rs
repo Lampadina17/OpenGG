@@ -6,19 +6,19 @@ use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use tabled::{Table, Tabled};
 use tracing::info;
 
-use steelseries_gg::devices::{
+use opengg::devices::{
     DeviceInfo, DeviceManager, DeviceType,
     diagnostics::{init_global_diagnostics, with_global_diagnostics},
 };
-use steelseries_gg::fs_utils::secure_write_async;
-use steelseries_gg::validation::RgbValidator;
-use steelseries_gg::{Error, Result};
+use opengg::fs_utils::secure_write_async;
+use opengg::validation::RgbValidator;
+use opengg::{Error, Result};
 
 use crate::{deduped_devices, new_device_manager};
 
 /// Generate a comprehensive bug report with diagnostic information.
 pub(crate) async fn cmd_bug_report(output: &str, include_hid_logs: bool, include_performance: bool) -> Result<()> {
-    use steelseries_gg::diagnostics_export::{collect_bug_report, export_bug_report};
+    use opengg::diagnostics_export::{collect_bug_report, export_bug_report};
 
     println!("Collecting diagnostic information...");
     println!("  - System information (OS, kernel, memory, CPU)");

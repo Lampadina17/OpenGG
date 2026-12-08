@@ -2,16 +2,16 @@ use clap::{Parser, Subcommand};
 
 use std::path::PathBuf;
 
-use steelseries_gg::devices::KeyId;
-use steelseries_gg::rgb::Color;
-use steelseries_gg::{Error, Result};
+use opengg::devices::KeyId;
+use opengg::rgb::Color;
+use opengg::{Error, Result};
 
 #[cfg(feature = "audio")]
-use steelseries_gg::audio::Channel;
+use opengg::audio::Channel;
 
 /// SteelSeries GG for Linux - Control your SteelSeries devices
 #[derive(Parser)]
-#[command(name = "ssgg")]
+#[command(name = "opengg")]
 #[command(author, version, about, long_about = None)]
 pub(crate) struct Cli {
     /// Enable debug logging
@@ -22,8 +22,10 @@ pub(crate) struct Cli {
     #[arg(long)]
     pub(crate) debug_hid: bool,
 
+    /// The command to run. Without one, Windows starts the app: the editor
+    /// window, the tray icon and the device control behind them.
     #[command(subcommand)]
-    pub(crate) command: Commands,
+    pub(crate) command: Option<Commands>,
 }
 
 #[derive(Subcommand)]
@@ -43,13 +45,13 @@ pub(crate) enum Commands {
         action: ActuationAction,
     },
 
-    /// Control headsets (Arctis Nova 7 family only, EXPERIMENTAL and untested on hardware)
+    /// Control headsets (Arctis Nova 7 family). Not tested end to end, so no headset is on the whitelist: refused
     Headset {
         #[command(subcommand)]
         action: HeadsetAction,
     },
 
-    /// Control Modern-family mice: Aerox, Prime Mini/Wireless, Rival 3 Gen 2, Rival 5 (EXPERIMENTAL and untested on hardware)
+    /// Control Modern-family mice: Aerox, Prime Mini/Wireless, Rival 3 Gen 2, Rival 5. Not tested end to end, so no mouse is on the whitelist: refused
     Mouse {
         #[command(subcommand)]
         action: MouseAction,
@@ -95,14 +97,9 @@ pub(crate) enum Commands {
         action: OnboardAction,
     },
 
-    /// Serve the on-board profile editor (tools/profile-gui) on 127.0.0.1, with a live lighting panel that
-    /// drives the first keyboard. `[EXPERIMENTAL]` lighting; only a solid colour on the wired Apex Pro TKL 2023
-    /// is hardware-confirmed
-    Gui {
-        /// Port to listen on (0 picks a free one)
-        #[arg(short, long, default_value = "8765")]
-        port: u16,
-    },
+    /// Open the window: lighting, OLED, system monitor and the key bindings of the Apex Pro 2024
+    #[cfg(feature = "gui")]
+    Gui,
 
     /// Start the GameSense server
     Server {
@@ -139,7 +136,7 @@ pub(crate) enum Commands {
     /// Generate a comprehensive bug report with diagnostic information
     BugReport {
         /// Output file path
-        #[arg(short, long, default_value = "ssgg_bug_report.json")]
+        #[arg(short, long, default_value = "opengg_bug_report.json")]
         output: String,
 
         /// Include HID communication logs (if available)
@@ -173,8 +170,49 @@ pub(crate) enum Commands {
         device: Option<String>,
     },
 
+    /// Show the system statistics on the screen of a keyboard
+    Screen {
+        #[command(subcommand)]
+        action: ScreenAction,
+    },
+
     /// Run as a daemon (device control + GameSense server)
-    Daemon,
+    Daemon {
+        /// Do not show a console window; the autostart entry passes this
+        #[arg(long)]
+        hidden: bool,
+    },
+
+    /// Register or remove the task that starts the CPU sensor helper without a UAC prompt (Windows). The window
+    /// runs this elevated; `sid` is the account of the window that asked.
+    #[command(hide = true)]
+    CpuSensorTask {
+        #[arg(value_parser = ["install", "remove"])]
+        action: String,
+        #[arg(long)]
+        sid: String,
+    },
+
+    /// Start the daemon with the session (Windows), or stop it doing so
+    Autostart {
+        #[command(subcommand)]
+        action: AutostartAction,
+    },
+
+    /// Show the system statistics of the machine (CPU, memory, GPU, temperature)
+    Stats {
+        /// JSON output format
+        #[arg(long)]
+        json: bool,
+
+        /// Keep refreshing until interrupted
+        #[arg(short, long)]
+        watch: bool,
+
+        /// Refresh interval in seconds
+        #[arg(short, long, default_value_t = 2)]
+        interval: u64,
+    },
 
     /// Run automated device tests to verify responsiveness
     TestDevice {
@@ -236,6 +274,10 @@ pub(crate) enum OnboardAction {
     /// Decode a profile image saved by an earlier read (no device, no hardware).
     Decode(OnboardDecodeArgs),
 
+    /// Read every on-board profile slot and write a backup directory: raw images plus a `manifest.json`
+    /// with the size and SHA-256 of every file. Read-only: no profile is written, nothing is deployed.
+    Backup(OnboardBackupArgs),
+
     /// Encode a profile JSON back into profile bytes (no device, no hardware). Nothing is sent to a
     /// keyboard;
     Encode(OnboardEncodeArgs),
@@ -248,6 +290,93 @@ pub(crate) enum OnboardAction {
     /// Make a keyboard run one of its on-board profile slots: GG's profile deploy frame (0x89). **This
     /// changes what the keyboard is running right now.** Hardware-confirmed on an Apex 7.
     Load(OnboardLoadArgs),
+
+    /// [EXPERIMENTAL] Apex Pro 2024 hardware canary: write a non-active slot from two identical reads,
+    /// changing nothing (`identity`) or one normal key (`remap`), and verify it by read-back. Never deploys
+    /// by itself; `canary load` deploys only a slot its journal allows.
+    #[command(subcommand)]
+    Canary(CanaryAction),
+}
+
+/// The steps of the Apex Pro 2024 canary.
+#[derive(Subcommand)]
+pub(crate) enum CanaryAction {
+    /// Rewrite the slot with the bytes read from it: qualifies the transfer without changing content.
+    Identity(CanaryWriteArgs),
+    /// Bind one normal key to another normal key in the slot's base layer (`--from RShft --to PrtSc`).
+    Remap(CanaryRemapArgs),
+    /// Read the slot of a canary journal back and compare it with the image sent. Read-only: marks the
+    /// journal verified after two consecutive equal reads.
+    Verify(CanaryVerifyArgs),
+    /// Deploy a slot of a canary journal: the verified canary slot, or the slot that was running. Two fresh
+    /// reads must hold exactly the bytes the journal recorded for it.
+    Load(CanaryLoadArgs),
+}
+
+/// What every canary write names.
+#[derive(clap::Args)]
+pub(crate) struct CanaryWriteArgs {
+    /// GG's config number to write (`Config 5` is `5`). Never the one running.
+    #[arg(long, value_parser = clap::value_parser!(u8))]
+    pub(crate) config: u8,
+
+    /// GG's config number the keyboard is running now. Required: the canary refuses to write it, and records
+    /// its bytes so `canary load` can switch back to it.
+    #[arg(long, value_parser = clap::value_parser!(u8))]
+    pub(crate) active: u8,
+
+    /// Product ID of the keyboard, as hex. Optional only when exactly one connected keyboard answers.
+    #[arg(short, long, value_name = "PID", value_parser = parse_product_id)]
+    pub(crate) device: Option<u16>,
+
+    /// Where to create the journal directory. Default: `<local data>/OpenGG/canary`.
+    #[arg(long, value_name = "DIR")]
+    pub(crate) journal_dir: Option<PathBuf>,
+
+    /// Send the frames. Without it the keyboard is read, the plan is checked and printed, and nothing is
+    /// written.
+    #[arg(long)]
+    pub(crate) yes: bool,
+}
+
+#[derive(clap::Args)]
+pub(crate) struct CanaryRemapArgs {
+    #[command(flatten)]
+    pub(crate) write: CanaryWriteArgs,
+
+    /// The key to rebind: a HID usage in hex (`e5`, `0xE5`) or its name (`RShft`).
+    #[arg(long, value_name = "KEY")]
+    pub(crate) from: String,
+
+    /// The key it sends: a HID usage in hex (`46`, `0x46`) or its name (`PrtSc`). Normal keys only.
+    #[arg(long, value_name = "KEY")]
+    pub(crate) to: String,
+}
+
+#[derive(clap::Args)]
+pub(crate) struct CanaryVerifyArgs {
+    /// The journal directory a canary write printed.
+    #[arg(long, value_name = "DIR")]
+    pub(crate) journal: PathBuf,
+
+    /// Product ID of the keyboard, as hex. Optional only when exactly one connected keyboard answers.
+    #[arg(short, long, value_name = "PID", value_parser = parse_product_id)]
+    pub(crate) device: Option<u16>,
+}
+
+#[derive(clap::Args)]
+pub(crate) struct CanaryLoadArgs {
+    /// The journal directory a canary write printed.
+    #[arg(long, value_name = "DIR")]
+    pub(crate) journal: PathBuf,
+
+    /// GG's config number to deploy: the journal's canary slot or the slot that was running.
+    #[arg(long, value_parser = clap::value_parser!(u8))]
+    pub(crate) config: u8,
+
+    /// Product ID of the keyboard, as hex. Optional only when exactly one connected keyboard answers.
+    #[arg(short, long, value_name = "PID", value_parser = parse_product_id)]
+    pub(crate) device: Option<u16>,
 }
 
 impl OnboardAction {
@@ -259,6 +388,9 @@ impl OnboardAction {
         match self {
             Self::Read(_) | Self::Load(_) => true,
             Self::Write(args) => !args.dry_run,
+            Self::Backup(_) => true,
+            // Every canary step reads the keyboard, even without --yes.
+            Self::Canary(_) => true,
             Self::Decode(_) | Self::Encode(_) => false,
         }
     }
@@ -282,7 +414,7 @@ pub(crate) struct OnboardReadArgs {
     pub(crate) device: Option<u16>,
 
     /// Where to write the decoded profile as JSON - the same report `onboard decode` writes for this
-    /// image, and the format `tools/profile-gui` opens. Default: the profile name the read returns,
+    /// image, and the format the profile editor (`opengg gui`) opens. Default: the profile name the read returns,
     /// sanitized (`Config 1` -> `config_1.json`), in the current directory
     #[arg(short, long, value_name = "FILE")]
     pub(crate) out: Option<PathBuf>,
@@ -305,20 +437,43 @@ pub(crate) struct OnboardReadArgs {
     pub(crate) verify: bool,
 }
 
+/// One on-board backup: every slot of the selected keyboard, written as raw images plus a manifest.
+/// Read-only. `--pulls` widens the read past the payload; the default is the whole profile region.
+#[derive(clap::Args)]
+pub(crate) struct OnboardBackupArgs {
+    /// Directory to write the backup into. Created when missing; the manifest is written last.
+    #[arg(short, long, value_name = "DIR")]
+    pub(crate) out: PathBuf,
+
+    /// Product ID of the keyboard to back up, as hex. Optional only when exactly one connected keyboard
+    /// answers the on-board profile protocol.
+    #[arg(short, long, value_name = "PID", value_parser = parse_product_id)]
+    pub(crate) device: Option<u16>,
+
+    /// Resource-buffer windows per slot: the whole region needs 40, the payload of a legacy profile 12
+    /// and the observed schema `0x000F` 13. Default: 40.
+    #[arg(long, value_name = "N", default_value = "40")]
+    pub(crate) pulls: usize,
+
+    /// Read every slot twice and stop when the two images differ (enabled by default).
+    #[arg(long, default_value_t = true)]
+    pub(crate) verify: bool,
+}
+
 /// clap parser for `onboard read --device`: the product ID in the hex form every reference writes it in.
 fn parse_product_id(text: &str) -> std::result::Result<u16, String> {
     let text = text.trim();
     let digits = text.strip_prefix("0x").or(text.strip_prefix("0X")).unwrap_or(text);
     u16::from_str_radix(digits, 16).map_err(|_| {
         format!(
-            "{text} is not a product ID: write it as the hex number a device reports as its `idProduct` (`1612`, `0x1612`), the form ssgg's on-board notes use"
+            "{text} is not a product ID: write it as the hex number a device reports as its `idProduct` (`1612`, `0x1612`), the form opengg's on-board notes use"
         )
     })
 }
 
 #[derive(clap::Args)]
 pub(crate) struct OnboardDecodeArgs {
-    /// Profile image file (assembled by `ssgg onboard read --bin`)
+    /// Profile image file (assembled by `opengg onboard read --bin`)
     pub(crate) file: PathBuf,
 
     /// Where to write the JSON decode report. Default: the profile name in the image, sanitized
@@ -343,7 +498,7 @@ pub(crate) struct OnboardDecodeArgs {
 /// decoder's layout table, and the checksum is computed here: the report's stored word is ignored.
 #[derive(clap::Args)]
 pub(crate) struct OnboardEncodeArgs {
-    /// Profile JSON, as written by `ssgg onboard decode`
+    /// Profile JSON, as written by `opengg onboard decode`
     pub(crate) file: PathBuf,
 
     /// Where to write the profile bytes. Default: the input file name with a `.bin` extension
@@ -369,19 +524,19 @@ pub(crate) struct OnboardEncodeArgs {
 }
 
 /// One on-board profile write. The payload source is a profile JSON (encoded here, checksum computed
-/// here) or, with `--bin`, the payload bytes an earlier `ssgg onboard read --bin` wrote. The geometry is the
+/// here) or, with `--bin`, the payload bytes an earlier `opengg onboard read --bin` wrote. The geometry is the
 /// keyboard family's (see
 /// [`OnboardProfileCodec::write_plan`](crate::devices::keyboards::onboard::OnboardProfileCodec::write_plan))
 /// and the frames are the write capture's. Without `--dry-run` the frames are sent.
 #[derive(clap::Args)]
 pub(crate) struct OnboardWriteArgs {
-    /// Profile JSON as written by `ssgg onboard decode` (or `onboard read --out`): encoded to payload bytes
+    /// Profile JSON as written by `opengg onboard decode` (or `onboard read --out`): encoded to payload bytes
     /// here. Required unless `--bin` names the payload bytes to write
     #[arg(required_unless_present = "bin")]
     pub(crate) file: Option<PathBuf>,
 
     /// Write these payload bytes as they are, with no encode step: the `--bin` image of an earlier
-    /// `ssgg onboard read`, or bytes `onboard encode` wrote
+    /// `opengg onboard read`, or bytes `onboard encode` wrote
     #[arg(long, value_name = "FILE", conflicts_with = "file")]
     pub(crate) bin: Option<PathBuf>,
 
@@ -720,6 +875,57 @@ pub(crate) enum PollrateAction {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum ScreenAction {
+    /// Show what would be drawn on the screen, without touching a device
+    Preview {
+        /// Write the picture to a PNG file as well
+        #[arg(long)]
+        png: Option<String>,
+
+        /// Only one event: cpu, gpu, ram or temp
+        #[arg(long)]
+        event: Option<String>,
+    },
+
+    /// Send raw command bytes to a keyboard (development tool)
+    #[command(hide = true)]
+    Raw {
+        /// The command bytes, hex, comma separated (e.g. 6a,65)
+        #[arg(long)]
+        bytes: String,
+
+        /// Send them behind the screen picture
+        #[arg(long)]
+        with_picture: bool,
+    },
+
+    /// Draw a test pattern on the screen of a connected keyboard
+    PatternFilled {
+        /// Product ID of the keyboard to write to
+        #[arg(long)]
+        device: Option<u16>,
+    },
+
+    /// Draw a test pattern on the screen of a connected keyboard
+    Pattern {
+        /// Product ID of the keyboard to write to
+        #[arg(long)]
+        device: Option<u16>,
+    },
+
+    /// Draw the statistics on the screen of a connected keyboard
+    Show {
+        /// The event to draw: cpu, gpu, ram or temp
+        #[arg(long, default_value = "cpu")]
+        event: String,
+
+        /// Product ID of the keyboard to write to
+        #[arg(long)]
+        device: Option<u16>,
+    },
+}
+
+#[derive(Subcommand)]
 pub(crate) enum PerformanceAction {
     /// Show current performance statistics
     Stats {
@@ -920,6 +1126,18 @@ pub(crate) fn parse_key_name(name: &str) -> Option<KeyId> {
     }
 }
 
+#[derive(Subcommand)]
+pub(crate) enum AutostartAction {
+    /// Start the daemon at every login of this user
+    Enable,
+
+    /// Stop starting the daemon at login
+    Disable,
+
+    /// Show whether the daemon starts at login, and what it runs
+    Status,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1011,21 +1229,21 @@ mod tests {
 
     #[test]
     fn mouse_poll_rate_is_a_separate_command_from_the_os_pollrate() {
-        let parsed = Cli::try_parse_from(["ssgg", "mouse", "poll-rate", "1000"]).unwrap();
+        let parsed = Cli::try_parse_from(["opengg", "mouse", "poll-rate", "1000"]).unwrap();
         assert!(matches!(
             parsed.command,
-            Commands::Mouse {
+            Some(Commands::Mouse {
                 action: MouseAction::PollRate { hz: 1000 }
-            }
+            })
         ));
-        let parsed = Cli::try_parse_from(["ssgg", "mouse", "dpi", "800"]).unwrap();
+        let parsed = Cli::try_parse_from(["opengg", "mouse", "dpi", "800"]).unwrap();
         assert!(matches!(
             parsed.command,
-            Commands::Mouse {
+            Some(Commands::Mouse {
                 action: MouseAction::Dpi { value: 800 }
-            }
+            })
         ));
-        assert!(Cli::try_parse_from(["ssgg", "mouse", "save"]).is_err());
-        assert!(Cli::try_parse_from(["ssgg", "pollrate", "mouse", "1000"]).is_ok());
+        assert!(Cli::try_parse_from(["opengg", "mouse", "save"]).is_err());
+        assert!(Cli::try_parse_from(["opengg", "pollrate", "mouse", "1000"]).is_ok());
     }
 }

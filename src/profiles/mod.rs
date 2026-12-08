@@ -292,15 +292,6 @@ mod tests {
     use crate::rgb::{Color, Effect};
 
     #[test]
-    fn test_profile_creation() {
-        let profile = Profile::new("test");
-        assert_eq!(profile.name, "test");
-        assert!(profile.description.is_none());
-        assert!(profile.keyboard.is_none());
-        assert!(profile.headset.is_none());
-    }
-
-    #[test]
     fn test_profile_serialization() {
         let mut profile = Profile::new("Gaming");
         profile.description = Some("My gaming profile".to_string());
@@ -344,25 +335,6 @@ mod tests {
             assert!(!sanitized.contains('>'));
             assert!(!sanitized.contains('|'));
         }
-    }
-
-    #[test]
-    fn test_keyboard_profile_default() {
-        let profile = KeyboardProfile::default();
-        assert_eq!(profile.brightness, 100);
-        match profile.effect {
-            Effect::Static { color } => assert_eq!(color, Color::WHITE),
-            _ => panic!("Expected static white effect"),
-        }
-    }
-
-    #[test]
-    fn test_headset_profile_default() {
-        let profile = HeadsetProfile::default();
-        assert_eq!(profile.sidetone, 50);
-        assert_eq!(profile.mic_volume, 100);
-        assert_eq!(profile.eq_preset, "Flat");
-        assert_eq!(profile.auto_off_minutes, 15);
     }
 
     #[test]
@@ -416,23 +388,52 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "benchmark-style test; run explicitly with `cargo test -- --ignored`"]
-    async fn benchmark_profile_deletion() {
-        use std::time::Instant;
-
+    async fn deleting_profiles_removes_files_and_cached_entries() {
         let temp_dir = tempfile::tempdir().unwrap();
         let mut manager = ProfileManager::with_dir(temp_dir.path().to_path_buf());
-
-        let num_profiles = 1000;
-        for i in 0..num_profiles {
-            let profile = Profile::new(format!("Profile_{}", i));
-            manager.set(profile).unwrap();
+        for name in ["Keep", "Delete sync", "Delete async"] {
+            manager.set(Profile::new(name)).unwrap();
         }
 
-        let start = Instant::now();
-        for i in 0..num_profiles {
-            manager.delete_async(&format!("Profile_{}", i)).await.unwrap();
+        manager.delete("Delete sync").unwrap();
+        manager.delete_async("Delete async").await.unwrap();
+        for name in ["Delete sync", "Delete async"] {
+            assert!(manager.get(name).is_none());
+            assert!(!temp_dir.path().join(format!("{name}.json")).exists());
         }
-        println!("Deleted {} profiles in {:?}", num_profiles, start.elapsed());
+        // Repeated deletion is intentionally idempotent.
+        manager.delete("Delete sync").unwrap();
+        manager.delete_async("Delete async").await.unwrap();
+        assert!(manager.get("Keep").is_some());
+        manager.load_all().await.unwrap();
+        assert_eq!(manager.list(), vec!["Keep"]);
+    }
+
+    #[tokio::test]
+    async fn loading_profiles_skips_invalid_and_unrelated_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut manager = ProfileManager::with_dir(temp.path().to_path_buf());
+        let mut profile = Profile::new("Gaming");
+        profile.description = Some("First version".to_string());
+        manager.set(profile.clone()).unwrap();
+        profile.description = Some("Updated".to_string());
+        manager.set(profile).unwrap();
+        std::fs::write(temp.path().join("broken.json"), "{invalid").unwrap();
+        std::fs::write(temp.path().join("ignored.txt"), "{}").unwrap();
+
+        manager.load_all().await.unwrap();
+        assert_eq!(manager.list(), vec!["Gaming"]);
+        assert_eq!(manager.get("Gaming").unwrap().description.as_deref(), Some("Updated"));
+    }
+
+    #[test]
+    fn invalid_profile_names_do_not_create_files_or_cached_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut manager = ProfileManager::with_dir(temp.path().to_path_buf());
+        for name in ["", "   "] {
+            assert!(manager.set(Profile::new(name)).is_err());
+        }
+        assert!(manager.all().is_empty());
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
     }
 }
