@@ -23,10 +23,10 @@ pub struct FuzzParams {
 
 /// Command bytes the fuzzer never sends: the on-board profile and flash commands of the keyboard families OpenGG
 /// knows (open/erase `88`, buffer write `03`, push `05`, commit `EB`, deploy `89`, region write `75`, key-binding
-/// write `36`, meta key `35`, APPLY / save `09`, mouse save `11`). Since keyboard reports go out as built, a fuzzed
+/// write `36`, meta key `35`, live analog keys and on-board OLED image `38`, APPLY / save `09`, mouse save `11`). Since keyboard reports go out as built, a fuzzed
 /// byte reaches the board as a real command; these change what the device keeps across a power cycle. Any other
 /// unknown command may still do so.
-pub const NEVER_FUZZED: &[u8] = &[0x03, 0x05, 0x09, 0x11, 0x35, 0x36, 0x75, 0x88, 0x89, 0xEB];
+pub const NEVER_FUZZED: &[u8] = &[0x03, 0x05, 0x09, 0x11, 0x35, 0x36, 0x38, 0x75, 0x88, 0x89, 0xEB];
 
 /// Payload patterns for fuzzing.
 pub enum PayloadPattern {

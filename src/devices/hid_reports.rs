@@ -163,6 +163,11 @@ pub enum CommandCode {
     /// `0x0B` (colours) and `0x0A` (brightness). From GG's decrypted device spec, via upstream; never sent on
     /// hardware.
     Apex3Lighting = 0xF5,
+    /// [EXPERIMENTAL] Live analog-key settings of the 2022-firmware Apex boards (`00 38 <sub>`), see
+    /// [`AnalogKeyCommand`]. From GG's decrypted device spec, via upstream. Only a `38 61` layer-0 frame with one
+    /// distance (0.1 mm) on every key was sent on hardware (upstream, `0x1628`, Windows, 2026-10-25); everything else
+    /// is untested.
+    AnalogKeys = 0x38,
     /// [EXPERIMENTAL] Live key-binding write of the legacy Apex family (0x63), a feature report:
     /// `00 63 <layer> <count> [hid fn k0 k1 k2 k3] x count`.
     ///
@@ -261,6 +266,7 @@ impl fmt::Display for CommandCode {
             CommandCode::MouseDpi => write!(f, "MOUSE_DPI_EXPERIMENTAL"),
             CommandCode::MouseColor => write!(f, "MOUSE_COLOR_EXPERIMENTAL"),
             CommandCode::Apex3Lighting => write!(f, "APEX_3_LIGHTING_EXPERIMENTAL"),
+            CommandCode::AnalogKeys => write!(f, "ANALOG_KEYS_EXPERIMENTAL"),
             CommandCode::LiveMappingsWrite => write!(f, "LIVE_MAPPINGS_WRITE_EXPERIMENTAL"),
             CommandCode::LiveMappingsRead => write!(f, "LIVE_MAPPINGS_READ_EXPERIMENTAL"),
             CommandCode::LiveMappingsWrite2022 => write!(f, "LIVE_MAPPINGS_WRITE_2022_EXPERIMENTAL"),
@@ -293,6 +299,7 @@ impl CommandCode {
             0x31 => Some(CommandCode::Apex2024Thresholds),
             0x41 => Some(CommandCode::ApexProfileVolatile),
             0x4B => Some(CommandCode::Apex2023Init),
+            0x38 => Some(CommandCode::AnalogKeys),
             0x2D => Some(CommandCode::ActuationControl),
             0x03 => Some(CommandCode::ProfileChunk),
             0x85 => Some(CommandCode::OnboardPayloadPull),
@@ -611,6 +618,193 @@ impl HidCommand for Apex8ZoneBrightnessCommand {
 
     fn description(&self) -> String {
         format!("Set 8-zone brightness to level {}", self.level)
+    }
+}
+
+/// [EXPERIMENTAL] Analog layer an [`AnalogKeyCommand::HallThresholds`] frame sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum HallLayer {
+    /// Primary actuation (GG `hall_thresholds`).
+    Primary = 0x00,
+    /// Second actuation point (GG `second_actuation_thresholds`).
+    Second = 0x02,
+}
+
+/// [EXPERIMENTAL] One rapid-tap key pair (GG `rapid_tap_pair`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RapidTapPair {
+    pub hid_1: u8,
+    pub hid_2: u8,
+    /// 0-3; what each value does is unknown.
+    pub mode: u8,
+    /// GG `report_both_keys`, sent as bit 7 of the mode byte.
+    pub report_both: bool,
+}
+
+/// Live analog-key settings of the 2022-firmware Apex boards (wired Apex Pro TKL 2023, `0x1628`): `00 38 <sub> ...`.
+/// Read from GG's decrypted device spec (`apex_pro_tkl_2022`, 2026-10-24), via upstream. Only a `38 61` layer-0
+/// frame with one distance (0.1 mm) on every key was sent on hardware (upstream, Windows, fw 1.19.7, 2026-10-25);
+/// other distances, per-key frames, layer 2, `38 62/65/66/67` and Linux are `[EXPERIMENTAL]`. Per-key frames carry every analog key: the count byte is a spec constant, so a frame cannot
+/// address one key alone. Whether a setting survives a power cycle is unknown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnalogKeyCommand<'a> {
+    /// `61 n layer {hid, h, l}*n`, a feature report. `h`/`l` are the raw hall pair of the profile tables.
+    HallThresholds { layer: HallLayer, keys: &'a [(u8, u8, u8)] },
+    /// `62 n {hid, mode}*n`, a feature report; mode is one of 0, 2, 3, 4.
+    ReleaseMode(&'a [(u8, u8)]),
+    /// `65 n {hid, sensitivity}*n`, a feature report; the unit of the sensitivity is unknown.
+    RapidTriggerSensitivity(&'a [(u8, u8)]),
+    /// `66 <0|1>`, an output report.
+    RapidTapEnable(bool),
+    /// `67 count {index, hid_1, hid_2, mode | 0x80 if report_both, 0, 0}*count`, an output report.
+    RapidTapPairs(&'a [RapidTapPair]),
+}
+
+impl AnalogKeyCommand<'_> {
+    /// Rapid-tap pairs accepted. The spec's `rapid_tap_pairs` struct holds 10; upstream's owner reports the keyboard
+    /// supports 5 (not hardware-verified), matching the profile editor.
+    pub const MAX_RAPID_TAP_PAIRS: usize = 5;
+    /// Release modes the spec's `single_key_release_mode` accepts.
+    pub const RELEASE_MODES: [u8; 4] = [0x00, 0x02, 0x03, 0x04];
+
+    fn sub_command(&self) -> u8 {
+        match self {
+            Self::HallThresholds { .. } => 0x61,
+            Self::ReleaseMode(_) => 0x62,
+            Self::RapidTriggerSensitivity(_) => 0x65,
+            Self::RapidTapEnable(_) => 0x66,
+            Self::RapidTapPairs(_) => 0x67,
+        }
+    }
+
+    /// Whether the frame is a feature report (`true`) or an output report.
+    pub fn is_feature(&self) -> bool {
+        matches!(
+            self,
+            Self::HallThresholds { .. } | Self::ReleaseMode(_) | Self::RapidTriggerSensitivity(_)
+        )
+    }
+
+    /// Bytes on the wire including the report-ID byte.
+    pub fn report_len(&self) -> usize {
+        if self.is_feature() {
+            PROFILE_CHUNK_REPORT_SIZE
+        } else {
+            KEYBOARD_REPORT_SIZE
+        }
+    }
+
+    fn body(&self) -> Vec<u8> {
+        match *self {
+            Self::HallThresholds { layer, keys } => {
+                let mut body = vec![keys.len() as u8, layer as u8];
+                body.extend(keys.iter().flat_map(|&(hid, h, l)| [hid, h, l]));
+                body
+            }
+            Self::ReleaseMode(keys) | Self::RapidTriggerSensitivity(keys) => {
+                let mut body = vec![keys.len() as u8];
+                body.extend(keys.iter().flat_map(|&(hid, value)| [hid, value]));
+                body
+            }
+            Self::RapidTapEnable(on) => vec![u8::from(on)],
+            Self::RapidTapPairs(pairs) => {
+                let mut body = vec![pairs.len() as u8];
+                for (index, pair) in pairs.iter().enumerate() {
+                    let mode = pair.mode | if pair.report_both { 0x80 } else { 0x00 };
+                    body.extend([index as u8, pair.hid_1, pair.hid_2, mode, 0, 0]);
+                }
+                body
+            }
+        }
+    }
+
+    fn keys(&self) -> Vec<u8> {
+        match *self {
+            Self::HallThresholds { keys, .. } => keys.iter().map(|k| k.0).collect(),
+            Self::ReleaseMode(keys) | Self::RapidTriggerSensitivity(keys) => keys.iter().map(|k| k.0).collect(),
+            Self::RapidTapEnable(_) | Self::RapidTapPairs(_) => Vec::new(),
+        }
+    }
+}
+
+impl HidCommand for AnalogKeyCommand<'_> {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::AnalogKeys
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        let len = self.report_len();
+        check_report_buffer(buffer, len)?;
+        let report = &mut buffer[..len];
+        report.fill(0);
+        report[1] = CommandCode::AnalogKeys as u8;
+        report[2] = self.sub_command();
+        let body = self.body();
+        report[3..3 + body.len()].copy_from_slice(&body);
+        Ok(len)
+    }
+
+    fn validate(&self) -> Result<()> {
+        let keys = self.keys();
+        let per_key = !matches!(self, Self::RapidTapEnable(_) | Self::RapidTapPairs(_));
+        if per_key && keys.is_empty() {
+            return Err(Error::InvalidConfig(
+                "an analog-key frame needs at least one key".to_string(),
+            ));
+        }
+        let mut seen = [false; 256];
+        for &hid in &keys {
+            if hid == 0 || std::mem::replace(&mut seen[usize::from(hid)], true) {
+                return Err(Error::InvalidConfig(format!(
+                    "HID usage {hid:#04x} is zero or listed twice"
+                )));
+            }
+        }
+        if let Self::ReleaseMode(keys) = self
+            && let Some((hid, mode)) = keys.iter().find(|(_, m)| !Self::RELEASE_MODES.contains(m))
+        {
+            return Err(Error::InvalidConfig(format!(
+                "release mode {mode} for {hid:#04x} is not one of 0, 2, 3, 4"
+            )));
+        }
+        if let Self::RapidTapPairs(pairs) = self {
+            if pairs.len() > Self::MAX_RAPID_TAP_PAIRS {
+                return Err(Error::InvalidConfig(format!(
+                    "{} rapid-tap pairs given, at most {} fit",
+                    pairs.len(),
+                    Self::MAX_RAPID_TAP_PAIRS
+                )));
+            }
+            if let Some(pair) = pairs
+                .iter()
+                .find(|p| p.mode > 3 || p.hid_1 == 0 || p.hid_2 == 0 || p.hid_1 == p.hid_2)
+            {
+                return Err(Error::InvalidConfig(format!(
+                    "rapid-tap pair {:#04x}/{:#04x} mode {}: needs two different keys and mode 0-3",
+                    pair.hid_1, pair.hid_2, pair.mode
+                )));
+            }
+        }
+        if 3 + self.body().len() > self.report_len() || keys.len() > usize::from(u8::MAX) {
+            return Err(Error::InvalidConfig(format!(
+                "{} keys do not fit one {}-byte report",
+                keys.len(),
+                self.report_len()
+            )));
+        }
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        match self {
+            Self::HallThresholds { layer, keys } => format!("Hall thresholds ({layer:?} layer), {} keys", keys.len()),
+            Self::ReleaseMode(keys) => format!("Release mode, {} keys", keys.len()),
+            Self::RapidTriggerSensitivity(keys) => format!("Rapid trigger sensitivity, {} keys", keys.len()),
+            Self::RapidTapEnable(on) => format!("Rapid tap {}", if *on { "on" } else { "off" }),
+            Self::RapidTapPairs(pairs) => format!("Rapid tap pairs, {} pairs", pairs.len()),
+        }
     }
 }
 
@@ -5020,5 +5214,92 @@ mod tests {
                 .is_err()
         );
         assert_eq!(CommandCode::from_report_byte(0xF5), None, "a tag, never a wire byte");
+    }
+
+    fn analog_report(command: AnalogKeyCommand<'_>) -> Vec<u8> {
+        let mut buffer = vec![0u8; command.report_len()];
+        let size = HidReportBuilder::new(HidDeviceType::Keyboard)
+            .build_report(command, &mut buffer)
+            .expect("analog frame");
+        buffer.truncate(size);
+        buffer
+    }
+
+    // Frame shapes from GG's `apex_pro_tkl_2022` spec (via upstream).
+    #[test]
+    fn analog_key_frames_follow_the_spec_layout() {
+        let keys = [(0x04, 47, 42), (0x1A, 21, 18)];
+        let frame = analog_report(AnalogKeyCommand::HallThresholds {
+            layer: HallLayer::Second,
+            keys: &keys,
+        });
+        assert_eq!(frame.len(), PROFILE_CHUNK_REPORT_SIZE);
+        assert_eq!(&frame[..11], &[0x00, 0x38, 0x61, 2, 0x02, 0x04, 47, 42, 0x1A, 21, 18]);
+        assert!(frame[11..].iter().all(|&b| b == 0));
+
+        let release = analog_report(AnalogKeyCommand::ReleaseMode(&[(0x04, 2)]));
+        assert_eq!(&release[..5], &[0x00, 0x38, 0x62, 1, 0x04]);
+        assert_eq!(release[5], 2);
+
+        let tap = analog_report(AnalogKeyCommand::RapidTapEnable(true));
+        assert_eq!(tap.len(), KEYBOARD_REPORT_SIZE);
+        assert_eq!(&tap[..4], &[0x00, 0x38, 0x66, 1]);
+
+        let pair = RapidTapPair {
+            hid_1: 0x04,
+            hid_2: 0x07,
+            mode: 1,
+            report_both: true,
+        };
+        let pairs = analog_report(AnalogKeyCommand::RapidTapPairs(&[pair]));
+        assert_eq!(&pairs[..10], &[0x00, 0x38, 0x67, 1, 0, 0x04, 0x07, 0x81, 0, 0]);
+    }
+
+    #[test]
+    fn analog_key_frames_refuse_what_the_spec_does_not_allow() {
+        let mut buffer = vec![0u8; PROFILE_CHUNK_REPORT_SIZE];
+        let builder = HidReportBuilder::new(HidDeviceType::Keyboard);
+        assert!(
+            builder
+                .build_report(AnalogKeyCommand::ReleaseMode(&[(0x04, 1)]), &mut buffer)
+                .is_err()
+        );
+        assert!(
+            builder
+                .build_report(AnalogKeyCommand::ReleaseMode(&[]), &mut buffer)
+                .is_err()
+        );
+        assert!(
+            builder
+                .build_report(AnalogKeyCommand::ReleaseMode(&[(0x04, 2), (0x04, 2)]), &mut buffer)
+                .is_err()
+        );
+        let pair = |hid_1, hid_2, mode| RapidTapPair {
+            hid_1,
+            hid_2,
+            mode,
+            report_both: false,
+        };
+        assert!(
+            builder
+                .build_report(AnalogKeyCommand::RapidTapPairs(&[pair(4, 4, 0)]), &mut buffer)
+                .is_err()
+        );
+        assert!(
+            builder
+                .build_report(AnalogKeyCommand::RapidTapPairs(&[pair(4, 7, 4)]), &mut buffer)
+                .is_err()
+        );
+        let six = [pair(4, 7, 0); 6];
+        assert!(
+            builder
+                .build_report(AnalogKeyCommand::RapidTapPairs(&six), &mut buffer)
+                .is_err()
+        );
+        assert!(
+            builder
+                .build_report(AnalogKeyCommand::RapidTapPairs(&six[..5]), &mut buffer)
+                .is_ok()
+        );
     }
 }

@@ -29,6 +29,13 @@ with the GitHub workflows, so new entries are written by hand.
 
 ### Added
 
+- `opengg actuation` on the wired Apex Pro TKL 2023 `0x1628` (from upstream, `[EXPERIMENTAL]`, untested here): the
+  live `38 61` actuation frame for every key (`set`, `set-value`) or single keys (`set-key W=1.0`), with GG's
+  40-step table (any 0.1 mm step from 0.1 to 4.0 mm), and `--dry-run` to print the report. Single keys, the second
+  layer, release mode, rapid trigger and rapid tap (`set-key`, `clear-second`, `release-mode`, `rapid-trigger`,
+  `rapid-tap`, `rapid-tap-pairs`, at most 5 pairs) need unsafe mode and `--yes`. Other keyboards, the Apex Pro (2024) included, refuse
+  them before anything is sent.
+
 - More keyboards get their own lighting frame (from upstream, `[EXPERIMENTAL]`, untested here): the Apex 3 `0x161A`
   (ten zones, `0x0B` / `0x0A`), the Apex Pro Mini `0x161E` and Mini (2024) `0x1648` and the Apex 9 Mini `0x1620`
   (the `0x40` frame with the Mini layout, US keys only), the Apex 5 (2024) `0x1650` (`0x3A`), and the new Apex Pro

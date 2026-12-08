@@ -43,6 +43,10 @@ pub(crate) enum Commands {
     Actuation {
         #[command(subcommand)]
         action: ActuationAction,
+        /// Go ahead with an [EXPERIMENTAL] setting (single keys, second layer, release mode, rapid trigger, rapid
+        /// tap); they also need unsafe mode
+        #[arg(long, global = true)]
+        yes: bool,
     },
 
     /// Control headsets (Arctis Nova 7 family). Not tested end to end, so no headset is on the whitelist: refused
@@ -662,17 +666,106 @@ pub(crate) enum MouseAction {
 
 #[derive(Subcommand)]
 pub(crate) enum ActuationAction {
-    /// Set actuation point for all keys (global)
+    /// Set actuation point for all keys (global). Apex Pro TKL 2023: 0.1-4.0 mm in 0.1 mm steps
     Set {
         /// Actuation point in millimeters (0.1 to 4.0mm, e.g., 1.2, 2.5, 3.6)
         mm: f32,
+        /// Apex Pro TKL 2023: set the second actuation layer instead (unsafe mode)
+        #[arg(long)]
+        second: bool,
+        /// Print the report instead of sending it (Apex Pro TKL 2023 frame)
+        #[arg(long)]
+        dry_run: bool,
     },
 
     /// Set actuation point in 0.1mm increments (e.g., 4 = 0.4mm, 25 = 2.5mm)
     SetValue {
         /// Actuation value in 0.1mm units (1-40)
         value: u8,
+        /// Apex Pro TKL 2023: set the second actuation layer instead (unsafe mode)
+        #[arg(long)]
+        second: bool,
+        /// Print the report instead of sending it (Apex Pro TKL 2023 frame)
+        #[arg(long)]
+        dry_run: bool,
     },
+
+    /// Apex Pro TKL 2023: set the actuation of single keys, e.g. `set-key W=1.0 A=2.0`. The other keys keep the
+    /// values opengg last sent, so run `set <mm>` once first; changes made in GG since then are not seen
+    SetKey {
+        /// KEY=MM pairs (key names as in `rgb perkey`; mm 0.1-4.0)
+        #[arg(required = true)]
+        keys: Vec<String>,
+        /// Set the second actuation layer instead (unsafe mode)
+        #[arg(long)]
+        second: bool,
+        /// Print the report instead of sending it
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Apex Pro TKL 2023 [EXPERIMENTAL, unsafe mode]: zero the second actuation layer
+    ClearSecond {
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Apex Pro TKL 2023 [EXPERIMENTAL, unsafe mode]: release mode of every analog key (0 = off; 2 and 3 were seen
+    /// as Rapid Trigger and Key Guard in GG's profile; 4 is unknown)
+    ReleaseMode {
+        #[arg(value_parser = clap::builder::PossibleValuesParser::new(["0", "2", "3", "4"]))]
+        mode: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Apex Pro TKL 2023 [EXPERIMENTAL, unsafe mode]: rapid-trigger sensitivity of every analog key (raw unit, GG's
+    /// live value was 2)
+    RapidTrigger {
+        sensitivity: u8,
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Apex Pro TKL 2023 [EXPERIMENTAL, unsafe mode]: rapid tap on or off
+    RapidTap {
+        #[arg(value_parser = clap::builder::PossibleValuesParser::new(["on", "off"]))]
+        state: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Apex Pro TKL 2023 [EXPERIMENTAL, unsafe mode]: replace the rapid-tap pair list (none given clears it)
+    RapidTapPairs {
+        /// Up to 5 pairs as hex HID usages KEY1:KEY2[:MODE[:both]], e.g. 04:07 or 04:07:1:both (mode 0-3)
+        #[arg(value_parser = parse_rapid_tap_pair)]
+        pairs: Vec<opengg::devices::hid_reports::RapidTapPair>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+/// `KEY1:KEY2[:MODE[:both]]`, hex usages.
+fn parse_rapid_tap_pair(text: &str) -> std::result::Result<opengg::devices::hid_reports::RapidTapPair, String> {
+    let parts: Vec<&str> = text.split(':').collect();
+    let (hid_1, hid_2) = match parts.as_slice() {
+        [a, b, ..] if parts.len() <= 4 => (parse_hex_u8(a)?, parse_hex_u8(b)?),
+        _ => return Err(format!("{text}: expected KEY1:KEY2[:MODE[:both]]")),
+    };
+    let mode = parts
+        .get(2)
+        .map_or(Ok(0), |m| m.parse::<u8>().map_err(|e| format!("mode: {e}")))?;
+    let report_both = match parts.get(3) {
+        None => false,
+        Some(&"both") => true,
+        Some(other) => return Err(format!("{other}: expected `both`")),
+    };
+    Ok(opengg::devices::hid_reports::RapidTapPair {
+        hid_1,
+        hid_2,
+        mode,
+        report_both,
+    })
 }
 
 #[derive(Subcommand)]
@@ -1166,6 +1259,22 @@ mod tests {
         for bad in ["256", "0x100", "zz", "0x", ""] {
             assert!(parse_byte(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn rapid_tap_pairs_parse_hex_keys_mode_and_both() {
+        let pair = parse_rapid_tap_pair("04:07:1:both").unwrap();
+        assert_eq!(
+            (pair.hid_1, pair.hid_2, pair.mode, pair.report_both),
+            (0x04, 0x07, 1, true)
+        );
+        let pair = parse_rapid_tap_pair("1A:16").unwrap();
+        assert_eq!(
+            (pair.hid_1, pair.hid_2, pair.mode, pair.report_both),
+            (0x1A, 0x16, 0, false)
+        );
+        assert!(parse_rapid_tap_pair("04").is_err());
+        assert!(parse_rapid_tap_pair("04:07:1:x").is_err());
     }
 
     #[test]

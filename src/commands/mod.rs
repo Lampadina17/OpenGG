@@ -1,5 +1,6 @@
 //! Command handlers split out of `main.rs`: the families that change rarely.
 
+mod actuation;
 #[cfg(all(windows, feature = "gui"))]
 mod app;
 mod diagnostics;
@@ -10,6 +11,7 @@ mod performance;
 mod screen;
 mod stats;
 
+pub(crate) use actuation::cmd_actuation;
 #[cfg(all(windows, feature = "gui"))]
 pub(crate) use app::cmd_app;
 pub(crate) use diagnostics::{cmd_bug_report, cmd_hid_logs, cmd_status, cmd_validate};
