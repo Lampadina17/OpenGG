@@ -5,6 +5,7 @@ pub mod apex_3;
 pub mod apex_7;
 pub mod apex_m;
 pub mod apex_pro;
+pub mod models;
 pub mod protocol;
 
 // Shared by every keyboard that has on-board profiles.

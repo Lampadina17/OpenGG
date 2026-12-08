@@ -8,6 +8,7 @@ use crate::devices::hid_reports::{
     HidDeviceType, HidReportBuilder, KEYBOARD_REPORT_SIZE, ScreenBitmapCommand, ScreenCommitCommand,
 };
 use crate::devices::key_mapping::{KeyAddress, KeyId, KeyMapping};
+use crate::devices::keyboards::models::{DirectFrame, keyboard_model};
 use crate::devices::keyboards::{GenericKeyboard, Keyboard};
 use crate::devices::product_ids;
 use crate::devices::zone_mapping::{ZoneEffect, ZoneMapping};
@@ -51,6 +52,43 @@ const WIRED_2023_KEYS: &[u8] = &[
 
 /// [EXPERIMENTAL] Report-ID byte plus the 644 bytes GG puts on the wire for the wired 2023 model.
 const WIRED_2023_PACKET_LENGTH: usize = 645;
+
+/// OpenRGB's Gen 1 frame (`0x3A`, no init). Confirmed on the Apex Pro (2024) `0x1640`; [EXPERIMENTAL] on the
+/// original Apex Pro and, from a community fork's table, the Apex 5, Apex 7 TKL and Apex Pro TKL (original).
+pub(crate) const GEN1_FRAME: DirectFrame = DirectFrame {
+    packet_id: CommandCode::ApexGen1Direct,
+    length: APEX_2023_PACKET_LENGTH,
+    keys: TKL_KEYS,
+    init: false,
+};
+/// [EXPERIMENTAL] Gen 3 frame (`0x40` after the `0x4B` init), wired Gen 3 model `0x1642`. No test record in this
+/// repo; see the note on [`ApexProTkl2023::direct_packet_id`].
+pub(crate) const GEN3_FRAME: DirectFrame = DirectFrame {
+    packet_id: CommandCode::Apex2023Direct,
+    length: APEX_2023_PACKET_LENGTH,
+    keys: TKL_KEYS,
+    init: true,
+};
+/// [EXPERIMENTAL] Wireless Apex Pro TKL frame (`0x61` after the `0x4B` init).
+pub(crate) const WIRELESS_FRAME: DirectFrame = DirectFrame {
+    packet_id: CommandCode::Apex2023DirectWireless,
+    ..GEN3_FRAME
+};
+/// [EXPERIMENTAL] Apex 9 TKL / Apex 9 Mini frame: `0x40` in 513 bytes, no init (community fork, untested).
+pub(crate) const APEX_9_FRAME: DirectFrame = DirectFrame {
+    packet_id: CommandCode::Apex2023Direct,
+    length: APEX_9_PACKET_LENGTH,
+    keys: TKL_KEYS,
+    init: false,
+};
+/// [EXPERIMENTAL] Wired Apex Pro TKL 2023 (`0x1628`): GG's key table and frame size, and no `0x4B` init, which the
+/// GG capture never showed.
+pub(crate) const WIRED_2023_FRAME: DirectFrame = DirectFrame {
+    packet_id: CommandCode::Apex2023Direct,
+    length: WIRED_2023_PACKET_LENGTH,
+    keys: WIRED_2023_KEYS,
+    init: false,
+};
 
 /// [EXPERIMENTAL] Slot order of the per-key tables in GG's 12,500-byte profile blob for the wired
 /// Apex Pro TKL 2023 (PID 0x1628): index = slot, value = HID usage. Physical rows, left to right.
@@ -155,93 +193,38 @@ impl ApexProTkl2023 {
         self.direct_packet_id().is_some()
     }
 
-    /// The wired 2023 model (`0x1628`) uses GG's own key table and frame size, and its 0x4B init
-    /// was not seen in the capture.
-    fn is_wired_2023(&self) -> bool {
-        self.inner.info().product_id == product_ids::APEX_PRO_TKL_2023
+    /// The direct frame of this model's [`KeyboardModel`](crate::devices::keyboards::models::KeyboardModel) row, or
+    /// `None` when the model has no direct frame.
+    fn model_frame(&self) -> Option<DirectFrame> {
+        keyboard_model(self.inner.info().product_id)?.direct
     }
 
-    /// The original Apex Pro speaks OpenRGB's "Gen 1" direct protocol, which needs no init report.
-    /// Apex 5, Apex 7 TKL, Apex Pro TKL (original) and Apex Pro (2024) share it. On the Apex Pro (2024) it is
-    /// confirmed (OpenGG's lighting on the owner's board, and an upstream per-key sweep); the other three come from
-    /// a community fork's table and are [EXPERIMENTAL], never run on hardware here.
-    fn is_gen1(&self) -> bool {
-        matches!(
-            self.inner.info().product_id,
-            product_ids::APEX_PRO
-                | product_ids::APEX_PRO_TKL
-                | product_ids::APEX_7_TKL
-                | product_ids::APEX_5
-                | product_ids::APEX_PRO_2024
-        )
-    }
-
-    /// [EXPERIMENTAL] The Apex 9 TKL / Apex 9 Mini take the `0x40` frame in a 513-byte report with no
-    /// init (community fork, untested).
-    fn is_apex_9(&self) -> bool {
-        matches!(
-            self.inner.info().product_id,
-            product_ids::APEX_9_TKL | product_ids::APEX_9_MINI
-        )
+    /// The frame to build. Models without a direct frame never send one (every sender checks `uses_new_protocol`);
+    /// the Gen 3 fallback only keeps the helpers total.
+    fn frame(&self) -> DirectFrame {
+        self.model_frame().unwrap_or(GEN3_FRAME)
     }
 
     /// Whether the 0x4B init report has to precede the first direct frame.
     fn needs_init(&self) -> bool {
-        !(self.is_wired_2023() || self.is_gen1() || self.is_apex_9())
+        self.frame().init
     }
 
     fn direct_keys(&self) -> &'static [u8] {
-        if self.is_wired_2023() {
-            WIRED_2023_KEYS
-        } else {
-            TKL_KEYS
-        }
+        self.frame().keys
     }
 
     fn direct_packet_length(&self) -> usize {
-        if self.is_wired_2023() {
-            WIRED_2023_PACKET_LENGTH
-        } else if self.is_apex_9() {
-            APEX_9_PACKET_LENGTH
-        } else {
-            APEX_2023_PACKET_LENGTH
-        }
+        self.frame().length
     }
 
-    /// Whether this is a wireless variant.
-    fn is_wireless(&self) -> bool {
-        matches!(
-            self.inner.info().product_id,
-            product_ids::APEX_PRO_TKL_2023_WIRELESS
-                | product_ids::APEX_PRO_TKL_2023_WIRELESS_2
-                | product_ids::APEX_PRO_TKL_WIRELESS_2024_DONGLE
-                | product_ids::APEX_PRO_TKL_WIRELESS_2024
-        )
-    }
-
-    /// Direct-mode packet ID, or `None` if the model does not speak the 643-byte
-    /// feature-report protocol.
+    /// Direct-mode packet ID, or `None` if the model has no direct frame.
     ///
     /// Verified on Apex Pro TKL Wireless Gen 3 hardware: the dongle (`0x1644`) and
     /// the same keyboard on USB cable (`0x1646`) both answer to the wireless packet
     /// ID `0x61`, while the wired-only Gen 3 model (`0x1642`) uses `0x40`.
     fn direct_packet_id(&self) -> Option<CommandCode> {
-        Some(match self.inner.info().product_id {
-            product_ids::APEX_PRO_TKL_2023_WIRELESS
-            | product_ids::APEX_PRO_TKL_2023_WIRELESS_2
-            | product_ids::APEX_PRO_TKL_WIRELESS_2024_DONGLE
-            | product_ids::APEX_PRO_TKL_WIRELESS_2024 => CommandCode::Apex2023DirectWireless,
-            product_ids::APEX_PRO_TKL_2024
-            | product_ids::APEX_PRO_TKL_2023
-            | product_ids::APEX_9_TKL
-            | product_ids::APEX_9_MINI => CommandCode::Apex2023Direct,
-            product_ids::APEX_PRO
-            | product_ids::APEX_PRO_TKL
-            | product_ids::APEX_7_TKL
-            | product_ids::APEX_5
-            | product_ids::APEX_PRO_2024 => CommandCode::ApexGen1Direct,
-            _ => return None,
-        })
+        self.model_frame().map(|f| f.packet_id)
     }
 
     /// Send the 0x4B initialization feature report required by new protocol.
@@ -307,7 +290,7 @@ impl ApexProTkl2023 {
         let factor = f32::from(self.brightness) / 100.0;
         let shown: Vec<(u8, Color)> = entries.iter().map(|(u, c)| (*u, c.scale(factor))).collect();
         let command = DirectFrameCommand {
-            packet: self.direct_packet_id().unwrap_or(CommandCode::Apex2023Direct),
+            packet: self.frame().packet_id,
             report_len: self.direct_packet_length(),
             entries: &shown,
         };
@@ -476,11 +459,8 @@ impl Device for ApexProTkl2023 {
     }
 
     fn initialize(&mut self) -> Result<()> {
-        // Wireless variant uses feature reports for init, not output reports.
-        // The 0x4B init is sent lazily in ensure_new_protocol_init().
-        if self.is_wireless() || self.is_gen1() || self.is_apex_9() {
-            return Ok(());
-        }
+        // The 0x4B init, where the frame needs one, is sent lazily in ensure_new_protocol_init(); the generic
+        // keyboard's initialize sends nothing.
         self.inner.initialize()
     }
 

@@ -9,16 +9,13 @@ use super::headsets::nova7::{Nova7Headset, nova7_model};
 use super::headsets::{GenericHeadset, Headset};
 use super::hid_reports::ConnectionHealth;
 use super::keyboards::apex_3::tkl::Apex3Tkl;
-use super::keyboards::apex_m::m750::{ApexM750, CONTROL_INTERFACE as APEX_M750_CONTROL_INTERFACE};
+use super::keyboards::apex_m::m750::ApexM750;
 use super::keyboards::apex_pro::tkl_2023::ApexProTkl2023;
+use super::keyboards::models::keyboard_model;
+pub use super::keyboards::models::{KeyboardClass, keyboard_class};
 use super::keyboards::{GenericKeyboard, Keyboard};
 use super::mice::Mouse;
 use super::mice::modern::{ModernMouse, model_for as mouse_model};
-use super::product_ids::{
-    APEX_3_TKL, APEX_5, APEX_7, APEX_7_TKL, APEX_9_MINI, APEX_9_TKL, APEX_M750, APEX_PRO, APEX_PRO_2024, APEX_PRO_TKL,
-    APEX_PRO_TKL_2023, APEX_PRO_TKL_2023_WIRELESS, APEX_PRO_TKL_2023_WIRELESS_2, APEX_PRO_TKL_2024,
-    APEX_PRO_TKL_WIRELESS_2024, APEX_PRO_TKL_WIRELESS_2024_DONGLE,
-};
 use super::{
     DeviceInfo, DeviceType, STEELSERIES_CONTROL_USAGE_PAGE, device_name_from_product_id, device_type_from_product_id,
 };
@@ -40,12 +37,10 @@ use crate::{Error, Result, STEELSERIES_VENDOR_ID};
 fn control_score(usage_page: u16, interface_number: i32, product_id: u16, device_type: DeviceType) -> Option<u32> {
     // [EXPERIMENTAL] The M750 exposes many interfaces and only interface 2 takes the lighting feature
     // reports (community fork, untested), so no other interface qualifies, vendor page or not.
-    if product_id == APEX_M750 {
-        return (interface_number == APEX_M750_CONTROL_INTERFACE).then_some(if usage_page >= 0xFF00 {
-            3_000_000
-        } else {
-            1_000_000
-        });
+    if device_type == DeviceType::Keyboard
+        && let Some(only) = keyboard_model(product_id).and_then(|m| m.only_control_interface)
+    {
+        return (interface_number == only).then_some(if usage_page >= 0xFF00 { 3_000_000 } else { 1_000_000 });
     }
     // [EXPERIMENTAL] Modern-family mice take their commands on one interface per model (community fork,
     // untested), so no other interface qualifies, vendor page or not.
@@ -62,12 +57,7 @@ fn control_score(usage_page: u16, interface_number: i32, product_id: u16, device
     }
 
     let fallback_interface = match device_type {
-        DeviceType::Keyboard
-            if product_id == APEX_PRO_TKL_2023_WIRELESS || product_id == APEX_PRO_TKL_2023_WIRELESS_2 =>
-        {
-            3
-        }
-        DeviceType::Keyboard => 1,
+        DeviceType::Keyboard => keyboard_model(product_id).map_or(1, |m| m.fallback_control_interface),
         DeviceType::Headset => 3,
         DeviceType::Mouse | DeviceType::Unknown => return None,
     };
@@ -483,15 +473,7 @@ impl DeviceManager {
         // that only works through the raw feature report path.
         let hid_device = match self.open_device(info) {
             Ok(dev) => dev,
-            Err(e)
-                if matches!(
-                    info.product_id,
-                    APEX_PRO_TKL_2023_WIRELESS
-                        | APEX_PRO_TKL_2023_WIRELESS_2
-                        | APEX_PRO_TKL_WIRELESS_2024_DONGLE
-                        | APEX_PRO_TKL_WIRELESS_2024
-                ) =>
-            {
+            Err(e) if keyboard_model(info.product_id).is_some_and(|m| m.can_open_through_raw_hidraw) => {
                 tracing::warn!("hidapi open failed for wireless keyboard (expected): {e}. Using raw hidraw path.");
                 return Ok(Box::new(ApexProTkl2023::new_wireless_raw(info.clone())));
             }
@@ -1010,47 +992,6 @@ pub fn print_device_summary(manager: &DeviceManager) {
     }
 }
 
-/// The keyboard class a product ID is built as by [`DeviceManager::open_keyboard`].
-///
-/// Split out so the rule is testable without hardware, because the class is what answers the on-board
-/// profile protocol: [`Keyboard::onboard_codec`] is a property of the class discovery built, so a
-/// keyboard only reads a profile off the board when its product ID is built as the class that speaks
-/// the protocol. `Apex7` is the on-board class, and it is built for the board the frames are known from
-/// and for nothing else - the `0x1614` / `0x1616` / `0x1618` platform siblings keep lighting only and
-/// answer no codec, because nobody has read an answer from them. `0x1614` and `0x1618` are built as
-/// `ApexProTkl2023` for their `[EXPERIMENTAL]` direct lighting frame, which answers no codec either.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyboardClass {
-    Apex3Tkl,
-    ApexProTkl2023,
-    Apex7,
-    ApexM750,
-    Generic,
-}
-
-#[must_use]
-pub fn keyboard_class(product_id: u16) -> KeyboardClass {
-    match product_id {
-        APEX_3_TKL => KeyboardClass::Apex3Tkl,
-        APEX_PRO
-        | APEX_PRO_TKL_2023
-        | APEX_PRO_TKL_2023_WIRELESS
-        | APEX_PRO_TKL_2023_WIRELESS_2
-        | APEX_PRO_TKL_2024
-        | APEX_PRO_TKL_WIRELESS_2024_DONGLE
-        | APEX_PRO_TKL_WIRELESS_2024
-        | APEX_9_TKL
-        | APEX_9_MINI
-        | APEX_PRO_TKL
-        | APEX_7_TKL
-        | APEX_5
-        | APEX_PRO_2024 => KeyboardClass::ApexProTkl2023,
-        APEX_7 => KeyboardClass::Apex7,
-        APEX_M750 => KeyboardClass::ApexM750,
-        _ => KeyboardClass::Generic,
-    }
-}
-
 /// Which candidate an on-board profile read runs on. The decision is split out from
 /// [`DeviceManager::open_onboard_keyboard`] so the rule is testable without hardware.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1094,6 +1035,8 @@ pub enum OnboardKeyboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::devices::keyboards::apex_m::m750::CONTROL_INTERFACE as APEX_M750_CONTROL_INTERFACE;
+    use crate::devices::product_ids::*;
 
     fn create_test_device_info(serial: Option<String>) -> DeviceInfo {
         DeviceInfo {
