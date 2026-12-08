@@ -783,10 +783,53 @@ function applyPageState(page) {
     window.Keymap?.start();
 }
 
+/* Devices plugged in or out. The page looks again every few seconds and on Refresh: the Devices page shows only
+   what is connected, and when the open keyboard goes, the window lets go of it and comes back here. */
+let refreshing = null;
+function refreshDevices({manual = false} = {}) {
+    if (refreshing) return refreshing;
+    if (manual) {
+        $("device-refresh").disabled = true;
+        $("device-refresh").classList.add("is-spinning");
+    }
+    refreshing = (async () => {
+        try {
+            const answer = await invoke("refresh_devices");
+            const before = JSON.stringify(state.devices);
+            state.devices = answer.devices || [];
+            if (answer.lost) {
+                // Its popups (lighting editor, confirmations) go with it.
+                document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
+                window.Keymap?.reset();
+                applyPageState(await invoke("page_state"));
+                showPage("devices");
+                say(`${answer.lost} was disconnected.`);
+            } else if (JSON.stringify(state.devices) !== before) {
+                drawDevices();
+            }
+            if (manual) {
+                const count = state.devices.length;
+                say(count ? `${count} ${count === 1 ? "device" : "devices"} connected.` : "No SteelSeries device is connected.");
+            }
+        } catch (reason) {
+            if (manual) say("The devices could not be listed", reason);
+        } finally {
+            refreshing = null;
+            $("device-refresh").disabled = false;
+            $("device-refresh").classList.remove("is-spinning");
+        }
+    })();
+    return refreshing;
+}
+$("device-refresh").onclick = () => refreshDevices({manual: true});
+
 async function init() {
     applyPageState(await invoke("page_state"));
     showPage("devices");
     setInterval(paintPreview, 60);
+    setInterval(() => {
+        if (document.visibilityState === "visible") void refreshDevices();
+    }, 3000);
 }
 
 // The logo and the device chip of the sidebar both go back to the Devices page.

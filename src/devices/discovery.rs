@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{RwLock, mpsc};
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 
 use super::headsets::nova7::{Nova7Headset, nova7_model};
 use super::headsets::{GenericHeadset, Headset};
@@ -336,7 +336,7 @@ impl DeviceManager {
             self.devices.insert(path, info);
         }
 
-        info!("Found {} SteelSeries device(s)", self.devices.len());
+        debug!("Found {} SteelSeries device(s)", self.devices.len());
         Ok(())
     }
 

@@ -323,6 +323,36 @@ fn devices_json(state: &AppState) -> Vec<Value> {
     list
 }
 
+/// Look for the devices again: the ones plugged in since appear, the ones unplugged go. When the keyboard the window
+/// drives is gone, the window lets go of it (`lost` names it) and the page goes back to the Devices page; plugged
+/// in again, its card comes back and opens it anew.
+#[tauri::command]
+fn refresh_devices(state: State<'_, AppState>) -> Result<Value, String> {
+    let connected: Vec<u16> = {
+        let mut manager = state.manager.lock().map_err(|_| "the device manager is busy")?;
+        manager.refresh().map_err(|e| e.to_string())?;
+        manager
+            .devices_by_type(crate::devices::DeviceType::Keyboard)
+            .iter()
+            .map(|info| info.product_id)
+            .collect()
+    };
+    let mut lost = None;
+    {
+        let mut lighting = state.lighting.lock().map_err(|_| "the lighting is busy")?;
+        let gone = lighting
+            .keyboard
+            .as_ref()
+            .is_some_and(|keyboard| !connected.contains(&keyboard.product_id()));
+        if gone {
+            lost = lighting.keyboard_name().map(str::to_string);
+            lighting.send(lighting::LightingOp::Stop);
+            *lighting = LightingPanel::empty(state.daemon.clone());
+        }
+    }
+    Ok(json!({ "devices": devices_json(&state), "lost": lost }))
+}
+
 /// The board, as the page draws it.
 fn board_json() -> Value {
     let rows: Vec<Value> = tables::LAYOUT_ROWS
@@ -807,6 +837,7 @@ pub fn run(daemon: Option<tokio::sync::mpsc::UnboundedSender<Lighting>>) -> crat
             set_per_key_lighting,
             set_external,
             select_keyboard,
+            refresh_devices,
             accent_lighting::set_follow_accent,
             preview,
             oled,

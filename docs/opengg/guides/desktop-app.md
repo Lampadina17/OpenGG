@@ -41,7 +41,13 @@ keyboard brings back what it held (`[devices]` in `config.toml`).
 The keyboard card that is open is highlighted. The OpenGG logo at the top of the sidebar, or the device chip
 at its bottom, brings the Devices page back. The mouse's back button (or Alt+Left) goes up one level: it closes an open popup,
 otherwise it goes from a page of the device to the Devices page. A model with a picture in `src-tauri/frontend/devices/` (the Apex Pro Gen 3 and the Apex Pro
-TKL Gen 3) shows it; any other is drawn by type. The list is read when the window opens.
+TKL Gen 3) shows it; any other is drawn by type.
+
+The page shows only the devices that are connected. It looks again every three seconds, and at once with
+**Refresh**: a device plugged in gets its card, one unplugged loses it. When the keyboard that is open is unplugged,
+the window lets go of it, closes its popups and comes back to the Devices page with a note in the status line;
+plugged in again, its card opens it anew. Behind the window the daemon does the same: a device unplugged is closed, and one plugged in
+(again) is opened anew with its saved lighting, and the OLED picks it up within a few seconds.
 
 ## RGB page
 

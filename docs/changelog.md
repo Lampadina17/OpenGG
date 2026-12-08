@@ -23,6 +23,9 @@ with the GitHub workflows, so new entries are written by hand.
   tested on the Apex Pro Gen 3 on 2026-12-08.
 - OLED page: OpenGG starts in the mode last picked (Off, Monitor and its statistic, Image and its drawing),
   kept in `config.toml`.
+- Devices page: only connected devices, looked for again every three seconds and with Refresh; unplugging the open
+  keyboard brings the window back to the Devices page.
+- Daemon: a keyboard or headset plugged in again is opened anew (lighting and OLED work again without a restart).
 - OLED page: "Start CPU sensors automatically", a scheduled task (one UAC prompt to set up) that starts the CPU
   sensor helper from Program Files whenever OpenGG needs it.
 - OLED page: animated GIFs play on the screen as in GG (up to 600 frames, one every 100 ms, looping).

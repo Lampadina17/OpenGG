@@ -408,51 +408,119 @@ async fn setup_hotplug_monitoring(
     manager: &mut DeviceManager,
     daemon_state: Arc<RwLock<DaemonState>>,
 ) -> Result<tokio::sync::mpsc::Sender<()>> {
-    let hotplug_daemon_state = daemon_state;
-    manager.set_hotplug_callback(move |event| {
-        let _state_clone = hotplug_daemon_state.clone();
-        tokio::spawn(async move {
-            // Handle hot-plug events without blocking
-            match event {
-                HotPlugEvent::DeviceAdded {
-                    fingerprint,
-                    info,
-                    timestamp,
-                } => {
-                    info!(
-                        "Hot-plug event: Device added at {:.3}s: {} ({})",
-                        timestamp.elapsed().as_secs_f64(),
-                        info.name,
-                        fingerprint.to_id()
-                    );
-
-                    // Note: We can't access the DeviceManager here, so we'll log the event
-                    // and let the periodic refresh handle actual device initialization
-                    debug!("Deferring device initialization to refresh cycle");
-                }
-                HotPlugEvent::DeviceRemoved {
-                    fingerprint,
-                    last_seen,
-                    timestamp,
-                } => {
-                    info!(
-                        "Hot-plug event: Device removed at {:.3}s: {} (last seen {:.3}s ago)",
-                        timestamp.elapsed().as_secs_f64(),
-                        fingerprint.to_id(),
-                        timestamp.duration_since(last_seen).as_secs_f64()
-                    );
-
-                    // Note: Similar to device addition, we rely on the periodic refresh cycle
-                    // to reconcile state after device removal, instead of mutating daemon state
-                    // directly from this hot-plug callback.
-                    debug!("Deferring device removal handling to refresh cycle");
-                }
-            }
-        });
+    // The callback runs outside the daemon's state: it only says which product came or went, and the task below
+    // opens and closes the devices.
+    let (changes_tx, changes_rx) = tokio::sync::mpsc::unbounded_channel::<(u16, bool)>();
+    manager.set_hotplug_callback(move |event| match event {
+        HotPlugEvent::DeviceAdded {
+            fingerprint,
+            info,
+            timestamp,
+        } => {
+            info!(
+                "Hot-plug event: Device added at {:.3}s: {} ({})",
+                timestamp.elapsed().as_secs_f64(),
+                info.name,
+                fingerprint.to_id()
+            );
+            let _ = changes_tx.send((info.product_id, true));
+        }
+        HotPlugEvent::DeviceRemoved {
+            fingerprint,
+            last_seen,
+            timestamp,
+        } => {
+            info!(
+                "Hot-plug event: Device removed at {:.3}s: {} (last seen {:.3}s ago)",
+                timestamp.elapsed().as_secs_f64(),
+                fingerprint.to_id(),
+                timestamp.duration_since(last_seen).as_secs_f64()
+            );
+            let _ = changes_tx.send((fingerprint.product_id, false));
+        }
     });
+    tokio::spawn(reconcile_on_hotplug(changes_rx, daemon_state));
 
     // Start hot-plug monitoring
     manager.start_hotplug_monitoring().await
+}
+
+/// Keep the open devices in step with the plugged ones. A device that went is closed; one that came is opened anew,
+/// as at start (its saved lighting restored). A device that came back is opened anew too: the handle from before
+/// it went belongs to a connection that is gone, and nothing sent through it arrives.
+async fn reconcile_on_hotplug(
+    mut changes: tokio::sync::mpsc::UnboundedReceiver<(u16, bool)>,
+    daemon_state: Arc<RwLock<DaemonState>>,
+) {
+    // The first poll of the monitor reports every device as added: those are the ones opened at start.
+    let started = Instant::now();
+    while let Some(first) = changes.recv().await {
+        // One device is several HID collections, each with its own event: let them all arrive.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let mut added: Vec<u16> = Vec::new();
+        let mut any = Some(first);
+        while let Some((product_id, came)) = any {
+            if came && !added.contains(&product_id) {
+                added.push(product_id);
+            }
+            any = changes.try_recv().ok();
+        }
+        if started.elapsed() < Duration::from_secs(5) {
+            continue;
+        }
+        let manager = match tokio::task::spawn_blocking(DeviceManager::new).await {
+            Ok(Ok(manager)) => manager,
+            Ok(Err(e)) => {
+                warn!("Hot-plug: could not list the devices: {e}");
+                continue;
+            }
+            Err(e) => {
+                warn!("Hot-plug: could not list the devices: {e}");
+                continue;
+            }
+        };
+        let present = deduped_devices(&manager);
+        let plugged: Vec<u16> = present.iter().map(|info| info.product_id).collect();
+        let mut state = daemon_state.write().await;
+        let stale = |product_id: u16| !plugged.contains(&product_id) || added.contains(&product_id);
+        let closed: Vec<String> = state
+            .keyboards
+            .iter()
+            .filter(|(_, (_, _, info))| stale(info.product_id))
+            .map(|(key, _)| key.clone())
+            .chain(
+                state
+                    .headsets
+                    .iter()
+                    .filter(|(_, (_, info))| stale(info.product_id))
+                    .map(|(key, _)| key.clone()),
+            )
+            .collect();
+        for key in &closed {
+            if let Some((_, _, info)) = state.keyboards.remove(key) {
+                info!("Hot-plug: closed {}", info.name);
+            }
+            if let Some((_, info)) = state.headsets.remove(key) {
+                info!("Hot-plug: closed {}", info.name);
+            }
+            state.device_fingerprints.remove(key);
+        }
+        let open: Vec<u16> = state
+            .keyboards
+            .values()
+            .map(|(_, _, info)| info.product_id)
+            .chain(state.headsets.values().map(|(_, info)| info.product_id))
+            .collect();
+        for info in present {
+            if open.contains(&info.product_id) {
+                continue;
+            }
+            let fingerprint = DeviceFingerprint::from_device_info(info);
+            if let Err(e) = state.handle_device_added(&manager, &fingerprint, info).await {
+                warn!("Hot-plug: could not open {}: {e}", info.name);
+            }
+        }
+    }
 }
 
 async fn initialize_devices(manager: &DeviceManager, daemon_state: Arc<RwLock<DaemonState>>) {
@@ -589,6 +657,9 @@ fn start_screen_writer(
         // takes seconds, and the keyboard is held open between the writes.
         let mut keyboards: Vec<(DeviceInfo, Box<dyn Keyboard>)> = Vec::new();
         let mut stale = true;
+        // With no keyboard to write to (unplugged), the list is built again every few seconds: no write fails to
+        // say it is stale, and a keyboard plugged in again must be found.
+        let mut last_listed = Instant::now();
         // In the Off mode the screen was given back: nothing more is sent until the mode changes.
         let mut released = false;
         // An animation moves on at each step; the statistics are written again every `interval`.
@@ -660,7 +731,11 @@ fn start_screen_writer(
                 continue;
             }
 
+            if keyboards.is_empty() && last_listed.elapsed() >= Duration::from_secs(3) {
+                stale = true;
+            }
             if manager.is_none() || stale {
+                last_listed = Instant::now();
                 match DeviceManager::new() {
                     Ok(fresh) => {
                         manager = Some(fresh);
