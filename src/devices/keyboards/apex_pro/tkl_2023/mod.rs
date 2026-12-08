@@ -210,12 +210,54 @@ fn per_key_color(key_colors: &[(u8, Color)], previous: &[(u8, Color)], usage: u8
         .map_or(Color::BLACK, |(_, c)| *c)
 }
 
-/// File holding the last direct frame opengg sent, as `[usage][R][G][B]` entries. The board has no
-/// colour read-back, so this is the only way a per-key request can leave the other keys alone.
+/// The last-sent frames: what opengg last sent these boards, kept in a directory because they have no read-back,
+/// so it is the only base a per-key change can be merged onto (a frame carries every key). From upstream.
 /// shortcut: only knows what opengg sent; GG or on-board changes since then are invisible, upgrade if a
-/// read-back command is found.
-fn last_frame_path(product_id: u16) -> Option<std::path::PathBuf> {
-    crate::config::Config::config_dir().map(|dir| dir.join(format!("direct-frame-{product_id:04x}.bin")))
+/// read-back is confirmed on hardware.
+///
+/// Upstream also keeps the software brightness here. Not ported: the daemon and the app scale colours themselves
+/// before they reach the board, so a saved level would dim their frames a second time.
+pub(crate) struct SentFrames(std::path::PathBuf);
+
+impl SentFrames {
+    /// The store in opengg's config directory; `None` when the platform has none.
+    pub(crate) fn in_config() -> Option<Self> {
+        crate::config::Config::config_dir().map(Self)
+    }
+
+    /// The requested (unscaled by brightness) `(usage, colour)` entries of the last direct frame sent to
+    /// `product_id`; empty when none was saved.
+    fn colours(&self, product_id: u16) -> Vec<(u8, Color)> {
+        self.load(&Self::colours_name(product_id))
+            .map(|bytes| parse_last_frame(&bytes))
+            .unwrap_or_default()
+    }
+
+    fn save_colours(&self, product_id: u16, entries: &[(u8, Color)]) {
+        let bytes: Vec<u8> = entries.iter().flat_map(|(u, c)| [*u, c.r, c.g, c.b]).collect();
+        self.save(&Self::colours_name(product_id), &bytes);
+    }
+
+    /// The same file name as before the store existed, so a saved frame is still found.
+    fn colours_name(product_id: u16) -> String {
+        format!("direct-frame-{product_id:04x}.bin")
+    }
+
+    pub(crate) fn load(&self, name: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.0.join(name)).ok()
+    }
+
+    /// Best effort: a failed save only costs the next per-key change its merge base, so it is logged and not
+    /// propagated.
+    pub(crate) fn save(&self, name: &str, bytes: &[u8]) {
+        let path = self.0.join(name);
+        let saved = std::fs::create_dir_all(&self.0)
+            .map_err(crate::Error::from)
+            .and_then(|()| crate::fs_utils::secure_write(&path, bytes));
+        if let Err(e) = saved {
+            tracing::warn!("Could not save {}: {e}", path.display());
+        }
+    }
 }
 
 fn parse_last_frame(bytes: &[u8]) -> Vec<(u8, Color)> {
@@ -237,6 +279,8 @@ pub struct ApexProTkl2023 {
     gen3_firmware: Option<bool>,
     /// Software brightness (0-100) applied to every direct frame; see `set_direct_brightness`.
     brightness: u8,
+    /// Where the last frame sent is kept; `None` in tests and where the platform has no config directory.
+    sent: Option<SentFrames>,
 }
 
 impl ApexProTkl2023 {
@@ -257,6 +301,7 @@ impl ApexProTkl2023 {
             initialized_new_protocol: false,
             gen3_firmware: None,
             brightness: 100,
+            sent: SentFrames::in_config(),
         }
     }
 
@@ -365,27 +410,17 @@ impl ApexProTkl2023 {
     }
 
     /// Remember the requested (unscaled) entries of a frame that reached the board, so repeated
-    /// brightness changes do not compound. Best effort: a failed save only costs the next per-key
-    /// request its merge base, so it is logged and not propagated.
+    /// brightness changes do not compound.
     fn save_last_frame(&self, entries: &[(u8, Color)]) {
-        let Some(path) = last_frame_path(self.inner.info().product_id) else {
-            return;
-        };
-        let bytes: Vec<u8> = entries.iter().flat_map(|(u, c)| [*u, c.r, c.g, c.b]).collect();
-        let saved = path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .map_err(crate::Error::from)
-            .and_then(|()| crate::fs_utils::secure_write(&path, &bytes));
-        if let Err(e) = saved {
-            tracing::warn!("Could not save the last direct frame to {}: {e}", path.display());
+        if let Some(sent) = &self.sent {
+            sent.save_colours(self.inner.info().product_id, entries);
         }
     }
 
     fn load_last_frame(&self) -> Vec<(u8, Color)> {
-        last_frame_path(self.inner.info().product_id)
-            .and_then(|path| std::fs::read(path).ok())
-            .map(|bytes| parse_last_frame(&bytes))
+        self.sent
+            .as_ref()
+            .map(|sent| sent.colours(self.inner.info().product_id))
             .unwrap_or_default()
     }
 
@@ -840,7 +875,23 @@ mod tests {
             manufacturer: Some("SteelSeries".to_string()),
             path: "/test/device/path".to_string(),
         };
-        ApexProTkl2023::new_wireless_raw(info)
+        // Tests never read or write the user's saved frames.
+        let mut keyboard = ApexProTkl2023::new_wireless_raw(info);
+        keyboard.sent = None;
+        keyboard
+    }
+
+    #[test]
+    fn last_sent_colours_round_trip_per_product_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SentFrames(dir.path().join("opengg"));
+        assert!(store.colours(product_ids::APEX_PRO_2024).is_empty());
+        let entries = [(0x04, Color::RED), (0x1A, Color::new(1, 2, 3))];
+        store.save_colours(product_ids::APEX_PRO_2024, &entries);
+        assert_eq!(store.colours(product_ids::APEX_PRO_2024), entries);
+        assert!(store.colours(product_ids::APEX_PRO_TKL_2023).is_empty());
+        // The file name OpenGG used before the store, so a frame saved by an earlier build is found.
+        assert!(dir.path().join("opengg").join("direct-frame-1640.bin").exists());
     }
 
     #[test]
