@@ -2,7 +2,7 @@
 description: Scaffold a new SteelSeries device — creates the implementation file and wires it into the registry
 ---
 
-Scaffold a new device for steelseriesgg-rs. Ask the user for:
+Scaffold a new device for OpenGG. Ask the user for:
 1. Device name (e.g. `Apex 5`)
 2. Device type: `keyboard` or `headset`
 3. USB vendor ID and product ID (hex, e.g. `0x1038`, `0x1234`)

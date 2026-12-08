@@ -1,6 +1,6 @@
 ---
 name: hid-protocol
-description: HID protocol constraints for steelseriesgg-rs device code. Automatically load when editing any file under src/devices/. Contains hard rules about HidReportBuilder usage, unsafe block documentation, and experimental command code labeling.
+description: HID protocol constraints for OpenGG device code. Automatically load when editing any file under src/devices/. Contains hard rules about HidReportBuilder usage, unsafe block documentation, and experimental command code labeling.
 user-invocable: false
 ---
 

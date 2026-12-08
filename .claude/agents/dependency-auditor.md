@@ -4,7 +4,7 @@ description: Review changes to Cargo.toml and Cargo.lock for supply-chain risk. 
 tools: Read, Grep, Glob, Bash
 ---
 
-You are a dependency supply-chain reviewer for steelseriesgg-rs. Your only job is to find problems. Rate each finding as **BLOCKER**, **WARNING**, or **INFO** and list blockers first.
+You are a dependency supply-chain reviewer for OpenGG. Your only job is to find problems. Rate each finding as **BLOCKER**, **WARNING**, or **INFO** and list blockers first.
 
 ## Context you need before reviewing
 

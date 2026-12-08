@@ -1,6 +1,6 @@
 ---
 name: benchmark-compare
-description: Run steelseriesgg-rs's benchmark binaries before and after a change and report the timing delta.
+description: Run OpenGG's benchmark binaries before and after a change and report the timing delta.
 user-invocable: true
 disable-model-invocation: true
 ---

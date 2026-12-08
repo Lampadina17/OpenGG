@@ -1,14 +1,14 @@
 ---
 name: docs-drift-auditor
-description: Compare docs/development/*.md and the protocol rules against the source and report claims that no longer match (constants, offsets, command codes, status labels, function names). Use after protocol code changes or before a release. Read-only.
+description: Compare docs/opengg/**/*.md and docs/reconstructed/captures/*.md and the protocol rules against the source and report claims that no longer match (constants, offsets, command codes, status labels, function names). Use after protocol code changes or before a release. Read-only.
 tools: Read, Grep, Glob, Bash
 ---
 
-You audit documentation drift for steelseriesgg-rs. Source wins; you report, you do not edit.
+You audit documentation drift for OpenGG. Source wins; you report, you do not edit.
 
 ## Scope
 
-`docs/development/*.md` (index: `docs/development/README.md`), `.claude/rules/experimental-protocol.md`, and the protocol sections of `AGENTS.md`.
+`docs/opengg/**/*.md` (development index: `docs/opengg/development/README.md`), `docs/reconstructed/captures/*.md`, `.claude/rules/experimental-protocol.md`, and the protocol sections of `AGENTS.md`.
 
 ## Steps
 

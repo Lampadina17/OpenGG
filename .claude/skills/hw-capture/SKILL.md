@@ -16,7 +16,7 @@ Collect wire evidence of what GG does. Observe only: never modify GG, its files,
 
 ## A. Wire capture (USBPcap + tshark)
 
-For guided, per-step capture of a new device, use `scripts/capture-device.ps1` (see `docs/development/adding-hardware.md`). For a single manual capture:
+For the steps of a new device, see `docs/opengg/development/adding-a-device.md`; `tools/gg-capture/` analyses a capture of GG. For a single manual capture:
 
 ```
 "C:\Program Files\USBPcap\USBPcapCMD.exe" -d \\.\USBPcap1 -o <file>.pcap -A
@@ -54,4 +54,4 @@ Ghidra is not on PATH on this machine. For `HIDDLL.dll` / `SSEdevice.dll` use `a
 
 ## Report
 
-Give the file written, the exact bytes that answer the question (frame number or offset), and which status in `.claude/rules/experimental-protocol.md` the evidence supports. A capture alone never makes a frame Confirmed; that needs replay from `ssgg` on hardware.
+Give the file written, the exact bytes that answer the question (frame number or offset), and which status in `.claude/rules/experimental-protocol.md` the evidence supports. A capture alone never makes a frame Confirmed; that needs replay from `opengg` on hardware.

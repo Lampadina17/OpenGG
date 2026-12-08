@@ -1,0 +1,23 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "rea": {
+        "type": "local",
+        "command": [
+          "cmd.exe",
+          "/d",
+          "/c",
+          "npx",
+          "-y",
+          "rea-agents@6.7.0",
+          "mcp"
+        ],
+        "environment": {
+          "GHIDRA_INSTALL_DIR": "{env:GHIDRA_INSTALL_DIR}",
+          "JAVA_HOME": "{env:JAVA_HOME}"
+        }
+      }
+    }
+  }
+}

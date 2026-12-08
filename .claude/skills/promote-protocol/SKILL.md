@@ -18,10 +18,10 @@ If the test only covered part of the command's behaviour, promote only that part
 
 ## Steps
 
-1. Find every place the status appears: `rg -n "<symbol>|<0xNN>" src docs .claude AGENTS.md PLAN.md`.
+1. Find every place the status appears: `rg -n "<symbol>|<0xNN>" src docs .claude AGENTS.md`.
 2. Update the row in `.claude/rules/experimental-protocol.md`: status `Confirmed`, plus `- <device> <PID>, <OS>, <YYYY-MM-DD>: <what was observed>`.
 3. Remove `[EXPERIMENTAL]` from the doc comments and docs you found in step 1 for exactly this command. Leave labels on anything the test did not cover.
-4. Update the matching claim in `docs/development/` and, if listed there, `PLAN.md`. Do not duplicate status into `AGENTS.md`.
+4. Update the matching claim in `docs/opengg/` (and `docs/reconstructed/captures/`) and, if listed there, `docs/opengg/development/roadmap.md`. Do not duplicate status into `AGENTS.md`.
 5. Run `cargo fmt --all -- --check` and `cargo test --locked`.
 6. Propose the commit message and wait for approval before committing: `feat(devices): confirm <command> on <device> (<date>)` with device model and date in the body.
 
@@ -29,4 +29,4 @@ If the test only covered part of the command's behaviour, promote only that part
 
 - Promote on a Frida trace or USBPcap capture alone.
 - Promote a write that can change persistent device state (profile upload) without the user's explicit request and a recovery path.
-- Edit `CHANGELOG.md` or the release-please manifest.
+- Edit the release-please manifest.

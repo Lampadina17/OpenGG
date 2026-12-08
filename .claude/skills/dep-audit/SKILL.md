@@ -4,7 +4,7 @@ description: Audit Cargo.toml/Cargo.lock for vulnerable, duplicated, or unjustif
 allowed-tools: Read Grep Glob Bash
 ---
 
-Run a dependency supply-chain check for steelseriesgg-rs. Report findings, do not fix anything unless asked.
+Run a dependency supply-chain check for OpenGG. Report findings, do not fix anything unless asked.
 
 ## Steps
 

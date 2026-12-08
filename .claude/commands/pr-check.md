@@ -2,7 +2,7 @@
 description: Pre-PR checklist — run CI checks and protocol review on staged changes, report go/no-go
 ---
 
-Run the pre-PR checklist for steelseriesgg-rs. Stop at the first failure.
+Run the pre-PR checklist for OpenGG. Stop at the first failure.
 
 ## Steps
 

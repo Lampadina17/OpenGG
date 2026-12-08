@@ -1,6 +1,6 @@
 ---
 name: ci-matrix
-description: Run the full local CI matrix for steelseriesgg-rs, matching .github/workflows/ci.yml exactly. Use this whenever the user asks to run CI, check all feature variants, run the full test suite, verify before pushing, or run clippy/fmt/tests across features. Invoke proactively before any push or PR review.
+description: Run the full local CI matrix for OpenGG (there is no hosted CI: this is the check). Use this whenever the user asks to run CI, check all feature variants, run the full test suite, verify before pushing, or run clippy/fmt/tests across features. Invoke proactively before any push or PR review.
 ---
 
 Run the full CI matrix locally. Stop at the first failure and report it clearly.

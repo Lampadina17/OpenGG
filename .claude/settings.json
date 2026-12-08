@@ -13,7 +13,7 @@
       "Bash(tshark *)",
       "mcp__plugin_context-mode_context-mode__ctx_batch_execute"
     ],
-    "ask": ["Bash(git reset --hard *)", "Bash(ssgg onboard write *)", "Bash(cargo run * onboard write *)"],
+    "ask": ["Bash(git reset --hard *)", "Bash(opengg onboard write *)", "Bash(cargo run * onboard write *)"],
     "deny": ["Bash(git push --force *)", "Bash(git push -f *)"]
   },
   "hooks": {
