@@ -1,10 +1,12 @@
 # Apex Pro TKL (2023, wired, PID 0x1628): SteelSeries GG wire capture
 
+> Written before the rename: `ssgg` in this note is the binary now called `opengg`.
+
 Status: **[EXPERIMENTAL]**. Everything below was read from USB captures of the official SteelSeries GG
 (Windows) talking to a real Apex Pro TKL (VID 0x1038, PID 0x1628, firmware reported as `1.19.7`),
 captured with USBPcap 1.5.4.0 on 2026-10-14. The bytes are observed GG traffic. Only a solid-colour frame
 (2026-10-14) and per-key frames (2026-10-21) have been replayed from this project (see open question 3), so nothing here is "confirmed"
-in the sense of `.claude/rules/experimental-protocol.md`.
+in the sense of `docs/opengg/reference/protocol-status.md`.
 
 ## Transport
 
@@ -17,7 +19,7 @@ transfers (`bmRequestType 0x21`, `bRequest 9`). Replies came back on interrupt I
 | Output report, ID 0 | `0x0200` | 64 | commands and polls |
 
 The 644 is the on-wire length; it excludes the report-ID byte. For `0x1628` the code builds a
-`WIRED_2023_PACKET_LENGTH = 645` buffer (report-ID byte + 644 wire bytes) in `apex_pro_tkl_2023.rs`. `GenericKeyboard::send_feature`
+`WIRED_2023_PACKET_LENGTH = 645` buffer (report-ID byte + 644 wire bytes) in `apex_pro/tkl_2023/mod.rs`. `GenericKeyboard::send_feature`
 (`keyboards/mod.rs`) sends the frame on the device's own hidapi handle on every platform.
 **Needs a hardware test on `0x1628`**: if the keyboard ignores
 direct-mode frames sent on the collection discovery opened, the interface-1 control collection
@@ -75,18 +77,21 @@ Key W is slot 16 (actuation byte at 1100, reset byte at 1170, mode byte at 1462)
 
 - The actuation encoding is non-linear (a raw sensor scale); only these four points are known.
 - Earlier versions of this note called offset 1170 a "second threshold". It is the reset point
-  (`hall_thresholds.l`) of the same setting. An earlier capture called `h` = 21 (0x15), `l` = 18 (0x12)
-  the default; a live read of the owner's board at GG's own labelled 1.0mm (2026-10-21) instead showed
-  `h` = 47 (0x2F), `l` = 42 (0x2A), which is now the value in `ACTUATION_POINTS`. The 21/18 claim was
-  never checked against a labelled UI value and is likely wrong, but it has not been re-captured to
-  confirm what (if anything) it corresponds to.
+  (`hall_thresholds.l`) of the same setting.
+- **The millimetre-to-raw table is now known from GG itself** (engine bundle, `baseActuationMapping`,
+  read 2026-10-29): `.1 → 5:5`, `1 → 18:21`, `1.8 → 42:47`, `2 → 52:57`, `3 → 123:134`,
+  `4 → 219:224` (`reset:actuation`), and GG's default actuation for the family is **1.8 mm**
+  (`h` 47 / `l` 42). That settles the old disagreement: the pair read live from the owner's board
+  (`h` = 47 / `l` = 42, 2026-10-21) is GG's **1.8 mm** point, and the earlier capture's
+  `h` = 21 / `l` = 18 is GG's **1.0 mm** point. The labels of the two readings were swapped; the
+  raw values were always right.
 
 ### Slot map (slot = index, HID usage in hex)
 
 Slots follow the physical rows, left to right. Evidence: **C** = captured with a single-key edit
 (`run2.pcap`, `run3.pcap`), **S** = matched as a set against GG's stored config (values unique to that
 set; identity inside the set follows the ISO/JIS layout), **R** = row order, not observed directly.
-The same table is `WIRED_2023_PROFILE_SLOTS` in `src/devices/keyboards/apex_pro_tkl_2023.rs`.
+The same table is `WIRED_2023_PROFILE_SLOTS` in `src/devices/keyboards/apex_pro/tkl_2023/mod.rs`.
 
 | Slots | Keys |
 |-------|------|
@@ -120,10 +125,26 @@ How it was found: the checksum deltas were GF(2)-linear in the data deltas (offs
 and a reveng-style GCD over diff pairs gave exactly `0x104C11DB7` once the 4-byte word swap was applied.
 Caveat: only offsets 1100, 1113, 1170, 1183, 1462 and 2700 varied in the captures.
 
-Code: `src/devices/keyboards/apex_pro_tkl_2023_profile.rs` (`profile_checksum`, `seal_profile`,
-`set_actuation`, `profile_chunk_reports`). Nothing sends a profile: no read-back command is known, so a
-write would replace every other on-board setting. Recompute the CRC on a fresh capture with edits past
-offset 2700 before the first write.
+Code: `src/devices/keyboards/apex_pro/tkl_2023/profile.rs` (`profile_checksum`, `seal_profile`,
+`set_actuation`, `profile_chunk_reports`) and `src/devices/keyboards/protocol/apex_2022/profile_config.rs` (the conversion
+of the configuration of GG into the blob).
+
+**The profile is now written, the way GG writes it.** GG holds the configuration of a profile and
+pushes the whole blob whenever a setting changes; the keyboard is never read back. `opengg` does the
+same: the configuration of the profile is turned into the blob (the conversion of GG's own device
+specification, `convert-config-to-onboard`) and pushed with the frames of the capture - erase
+`02 01 80`, 25 chunks `03 01 80`, validate `b1`, deploy `b2`. The check is not a read-back but the
+checksum: the blob is built with the CRC the keyboard computes, and the profile is refused when the
+keyboard does not take it.
+
+The file of a profile is `0x80` plus the slot (`config-fs-profile-1` in GG's specification), so the
+frames of the second slot name `0x81`. GG also tells the keyboard how long it has to wait between
+two commands - 13 ms - through a `hidconfig` write that belongs to its own engine and is not part of
+the HID traffic; `opengg` waits the same time between the frames instead.
+
+What the conversion does not cover is the macro block: GG's engine converts the macros of its database
+with a function of its own (`convertOnboardMacroBindings`), and the conversion is not in the
+specification. The macro block stays empty, so a profile with macros loses them.
 
 ## Output reports (64 bytes)
 
@@ -156,17 +177,22 @@ Over about one minute, including the owner opening the keyboard's actuation sett
 - The engine's heap held the exact live JSON settings object GG keeps for this device (device id 242,
   profile name `Config 5`), decoded whole via `ReadProcessMemory` + JSON parsing of the heap bytes
   (no decryption of anything was needed or attempted; this is the engine's live, already-decoded state).
-  Confirmed field shapes, matching `src/devices/keyboards/apex_pro_tkl_2023_profile.rs` and the slot map
+  Confirmed field shapes, matching `src/devices/keyboards/apex_pro/tkl_2023/profile.rs` and the slot map
   above: `hall_thresholds.keys[{h,hid,l}]` (all 68 keys), `release_mode.keys[{hid,mode}]`,
   `rapid_trigger_sensitivity.keys[{hid,sensitivity}]`, `rapid_tap_pairs.pairs[{hid_1,hid_2,mode,report_both_keys}]`,
   `second_actuation_thresholds.keys[{h,hid,l}]`.
   Live values: every key at `h=47,l=42`, `release_mode` off on every key, `rapid_trigger_sensitivity=2`
   uniformly, `rapid_tap_enable=0`, `second_actuation_thresholds` all zero.
-- **Actuation calibration conflict, resolved in favour of the live read.** The owner confirmed GG's UI
-  showed **1.0mm** at the time of this read; the board itself read `h=47(0x2F), l=42(0x2A)` for every key.
-  The code's 1.0mm point used to be `h=0x15(21), l=0x12(18)`, from an earlier capture that was never checked
-  against a labelled UI value. `ACTUATION_POINTS` now uses the live `(0x2F, 0x2A)` pair for 1.0mm (owner's
-  call, 2026-10-21: the live-captured, UI-labelled value outranks the unlabelled one). The `apex-pro-tkl-2024-cyber`
+- **Actuation calibration conflict, resolved 2026-10-29 from GG's own table.** The owner read GG's UI
+  showing **1.0mm** at the time of this read; the board itself read `h=47(0x2F), l=42(0x2A)` for every key.
+  The engine bundle settles it: GG's millimetre-to-raw table for this family maps **1.8 mm** to
+  `l=42, h=47` and **1.0 mm** to `l=18, h=21`, and GG's default actuation for the family is 1.8 mm.
+  So the live read was GG's 1.8 mm point and the earlier capture's `h=0x15(21), l=0x12(18)` was the
+  1.0 mm point; the two readings had their labels swapped, and both raw pairs were right.
+  `ACTUATION_POINTS` now carries GG's own table. The full table of this family, and the table of
+  every other Apex Pro family, is in `src/gui/actuation.rs`; see
+  `docs/reconstructed/database.md` for where each one was read from. The
+  `apex-pro-tkl-2024-cyber`
   device file's `hall-thresholds-to-actuation-alist` (recovered from the same heap read, included via
   `(include "apex_pro_tkl_2022")`) is a different table entirely: raw hall value &rarr; a 1-40 "actuation
   level" index for the Prism reactive-lighting effect, not mm depth; unrelated to this point.
@@ -190,7 +216,7 @@ Over about one minute, including the owner opening the keyboard's actuation sett
    stopped: `ssgg rgb color FF0000` put 644 wire bytes on interface 1 (checked with USBPcap) and the
    keyboard turned solid red (user-confirmed). Per-key tested 2026-10-21: `ssgg rgb perkey set-key W red`
    lit W red and turned every other key off (by design: a per-key frame replaces all 84 keys and unlisted
-   ones send black; `ssgg` now merges onto the last frame it sent, see `apex_pro_tkl_2023.rs`). Other
+   ones send black; `ssgg` now merges onto the last frame it sent, see `apex_pro/tkl_2023/mod.rs`). Other
    colours and Linux hidraw were still not tested. The 0x4B init is skipped for this model and was not
    needed in either test.
 4. The init sequence at GG startup (needs a capture that begins before GG launches).

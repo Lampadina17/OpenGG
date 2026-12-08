@@ -1,15 +1,15 @@
-# GameSense API: ssgg server and official GG behaviour
+# GameSense API: opengg server and official GG behaviour
 
-ssgg's server is `src/gamesense/server.rs` (request types in `src/gamesense/mod.rs`). The GG sections
+opengg's server is `src/gamesense/server.rs` (request types in `src/gamesense/mod.rs`). The GG sections
 below were observed against GG 111.0.0 on 2026-05-26 and are reference only.
 
 ---
 
-## ssgg server
+## opengg server
 
-- **Bind**: `127.0.0.1`. Port 27301 by default: `ssgg server -p <port>`, or `[gamesense]` `port` /
+- **Bind**: `127.0.0.1`. Port 27301 by default: `opengg server -p <port>`, or `[gamesense]` `port` /
   `bind_address` in `config.toml` when the daemon starts the server.
-- **Discovery file**: on start, ssgg writes `{"address": "127.0.0.1:<port>"}` to `coreProps.json`:
+- **Discovery file**: on start, opengg writes `{"address": "127.0.0.1:<port>"}` to `coreProps.json`:
   Linux `/tmp/steelseries-engine/coreProps.json` (directory `0700`, file `0600`, owner-checked, no
   symlinks), Windows `%PROGRAMDATA%\SteelSeries\SteelSeries Engine 3\coreProps.json`, macOS
   `/Library/Application Support/SteelSeries Engine 3/coreProps.json`. On Windows this is the same file GG
@@ -17,7 +17,7 @@ below were observed against GG 111.0.0 on 2026-05-26 and are reference only.
 - **CORS**: localhost-only. `is_origin_allowed` accepts origins whose host is `localhost`, `127.0.0.1` or
   `::1`, with an optional numeric port; everything else (for example `localhost.evil.com`,
   `localhost:evil.com`) is rejected. Allowed methods: GET, POST, OPTIONS; allowed header: Content-Type.
-  This policy may only be tightened (`AGENTS.md`, hard constraint 3).
+  This policy may only be tightened ([development constraints](workflow.md#hard-constraints), item 3).
 
 ### Endpoints
 
@@ -54,11 +54,11 @@ GG does not use a fixed port. It publishes its addresses in
 - `encryptedAddress`: HTTPS endpoint (certificate chain unknown)
 - `ggEncryptedAddress`: GG-internal endpoint
 
-The official SDK documentation names port 27301, which is ssgg's default.
+The official SDK documentation names port 27301, which is opengg's default.
 
 ### Responses
 
-GG echoes each request inside a wrapper object named after the endpoint and adds fields ssgg's types do
+GG echoes each request inside a wrapper object named after the endpoint and adds fields opengg's types do
 not have:
 
 | Endpoint | GG response |
@@ -74,14 +74,14 @@ HTTP 400; GG sets that column internally.
 
 ### CORS
 
-GG answers with `Access-Control-Allow-Origin: *`, so any web page can call the local API. ssgg does not
+GG answers with `Access-Control-Allow-Origin: *`, so any web page can call the local API. opengg does not
 copy this.
 
 ---
 
 ## Differences that could matter to clients
 
-| Behaviour | ssgg | GG |
+| Behaviour | opengg | GG |
 |-----------|------|----|
 | Port | Fixed per run (default 27301) | Dynamic, from `coreProps.json` |
 | POST response body | `{"success": true}` | Echo wrapper per endpoint (above) |

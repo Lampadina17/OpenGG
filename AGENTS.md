@@ -1,14 +1,14 @@
-# steelseriesgg-rs — Agent Handbook
+# OpenGG — Agent Handbook
 
 ## Project context
 
 Open-source SteelSeries GG replacement for Linux. Controls SteelSeries keyboards and headsets via USB HID: RGB lighting effects, a GameSense-compatible HTTP server (port 27301), device profiles, and optional PulseAudio/PipeWire mixer and Sonar integration.
 
 - **Language**: Rust 2024 edition (MSRV and toolchain: see Source-of-truth files)
-- **Primary binary**: `ssgg` (`src/main.rs`, clap CLI)
+- **Primary binary**: `opengg` (`src/main.rs`, clap CLI)
 - **Library crate**: `steelseries_gg` (`src/lib.rs`)
 - **Platform**: Linux-first; Windows build supported but not primary
-- **Config**: `$XDG_CONFIG_HOME/ssgg/config.toml`
+- **Config**: `$XDG_CONFIG_HOME/opengg/config.toml`
 - **Repo**: `https://github.com/Ven0m0/steelseriesgg-rs`
 
 ---
@@ -26,19 +26,22 @@ src/daemon.rs                  daemon loop, hot-plug monitoring, GameSense start
 src/error.rs                   crate::error::Error (thiserror) + Result alias
 src/devices/hid_reports.rs     HidReportBuilder and typed HID commands - use this, not raw bytes
 src/devices/discovery.rs       DeviceManager: enumeration, hot-plug, fingerprinting
-src/devices/keyboards/         Keyboard impls (apex.rs, apex_7.rs, apex_pro_tkl_2023.rs = experimental, apex_m750.rs)
+src/devices/keyboards/         Keyboards by product line and generation (apex_pro/gen3, apex_pro/tkl_2023, apex_7,
+                               apex_3, apex_m) and protocols named after GG (protocol/macho, protocol/apex_2022)
 src/devices/headsets/          generic headset + nova7.rs (Arctis Nova 7 family, experimental)
-src/devices/mice/              rivalcfg Modern family mice (modern.rs, dpi_tables.rs; experimental)
+src/devices/mice/              rivalcfg Modern family mice (modern/mod.rs, modern/dpi_tables.rs; experimental)
 src/gamesense/server.rs        Axum HTTP server (port 27301)
 src/audio/                     feature `audio` (pulse.rs) and `sonar` (sonar.rs)
-src/gui.rs                     editor + lighting API server, shared by `ssgg gui` and `ssgg-gui` (lib module)
-src/bin/                       helper binaries, not part of `ssgg` (discover_actuation probes actuation firmware;
-                               ssgg-gui = native window around the editor, feature `desktop`)
+src/gui/                     the window of the keyboard: the RGB page, the key bindings, the commands of the page (feature `gui`)
+src-tauri/                   the configuration of the window, the page (HTML/CSS/JS) and the icons
+src/bin/                       helper binaries, not part of `opengg` (discover_actuation probes actuation firmware;
+                               the others are benchmarks and probes)
 examples/                      device_readback.rs (hardware read-back example)
-scripts/capture-device.ps1     Windows USBPcap capture helper for new-device reports (see docs/development/adding-hardware.md)
+tools/gg-capture/              USBPcap capture analysis of GG writes (see docs/opengg/development/adding-a-device.md)
 assets/                        udev rules, systemd user unit
 tests/                         integration tests
-docs/development/              reverse-engineering notes; index and per-file state in docs/development/README.md
+docs/opengg/                   OpenGG's own docs: getting started, guides, reference, development
+docs/reconstructed/            how GG works, reverse-engineered (GG 125 pages, captures, GG notes)
 ```
 
 ---
@@ -51,7 +54,6 @@ When prose docs and code disagree, always trust these files. Do not quote toolch
 |------|-----------------|
 | `Cargo.toml` | dependency versions and pins, features, MSRV, edition |
 | `rust-toolchain.toml` | toolchain channel and components |
-| `.github/workflows/ci.yml` | exact CI commands, pinned CI toolchain, feature matrix |
 | `src/devices/hid_reports.rs` | HID command codes and report layouts |
 
 ---
@@ -69,12 +71,12 @@ Run the smallest relevant subset for any given change.
 | Test | `cargo test --locked` |
 | Release build | `cargo build --release --locked` |
 
-`.cargo/config.toml` builds for `x86-64-v3` by default; release CI also builds generic `x86-64` by setting
-`RUSTFLAGS=-Ctarget-cpu=x86-64` (env overrides the config; `SSGG_TARGET_CPU` does the same inside the PKGBUILD).
-Add `--features <flag>` when touching feature-gated code. The CI feature matrix is in
-`.github/workflows/ci.yml`; the `ci-matrix` skill runs it locally. The `audio` feature needs `libpulse-dev` on
+`.cargo/config.toml` builds for `x86-64-v3` by default; a generic `x86-64` build sets
+`RUSTFLAGS=-Ctarget-cpu=x86-64` (env overrides the config; `OPENGG_TARGET_CPU` does the same inside packaging/arch/PKGBUILD).
+Add `--features <flag>` when touching feature-gated code. There is no hosted CI: the `ci-matrix` skill runs the
+feature matrix locally. The `audio` feature needs `libpulse-dev` on
 Debian/Ubuntu. On Windows, `--features audio` does not link (`LNK1181: cannot open input file ':libpulse-0.dll.lib'`);
-this is expected, CI builds and lints `audio` on Linux only.
+this is expected; build and lint `audio` on Linux only.
 
 ---
 
@@ -83,12 +85,12 @@ this is expected, CI builds and lints `audio` on Linux only.
 | Flag | Enables | Extra dep |
 |------|---------|-----------|
 | *(none)* | Core RGB, GameSense, profiles | — |
+| `gui` (default) | The window of the keyboard: the RGB page, the key bindings, the tray | `tauri`; Linux needs `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf` |
 | `audio` | AudioMixer, PulseAudio/PipeWire backend | `libpulse-dev` |
 | `sonar` | SonarClient HTTP integration | — (reqwest already in tree) |
-| `remap` | `ssgg remap run`: evdev key remapper (Linux only) | `evdev` (Linux target), `rustix/event` |
-| `desktop` | `ssgg-gui`: native window around the profile editor | `wry`, `tao`; Linux needs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev` |
+| `remap` | `opengg remap run`: evdev key remapper (Linux only) | `evdev` (Linux target), `rustix/event` |
 
-`audio`, `sonar`, `remap` and `desktop` are independent; do not couple them. Experimental protocol paths are not feature-gated; they carry
+`gui`, `audio`, `sonar` and `remap` are independent; do not couple them. Experimental protocol paths are not feature-gated; they carry
 `[EXPERIMENTAL]` labels instead (see `.claude/rules/experimental-protocol.md`).
 
 ---
@@ -127,19 +129,21 @@ this is expected, CI builds and lints `audio` on Linux only.
 
 ## Protocol research notes
 
-- `docs/development/` was checked against source on 2026-10-15 (`docs/development/README.md` lists each file and
-  its state). Source still wins; verify before acting on a doc claim.
+- `docs/opengg/development/` was checked against source on 2026-10-15 (`docs/opengg/development/README.md` lists each
+  file and its state). Source still wins; verify before acting on a doc claim.
+- How GG itself drives each device family is in `docs/reconstructed/` (from GG 125.0.0's decrypted specifications,
+  2026-12-07). It describes GG, not OpenGG: a claim there is not a protocol status.
 - Command-code status (confirmed / experimental / placeholder): `.claude/rules/experimental-protocol.md`.
 - Apex Pro TKL 2023 wired (PID `0x1628`, firmware `1.19.7`): transport, lighting frame, profile blob, slot map,
   checksum, 64-byte commands, GG's stored config and the Frida trace are in
-  `docs/development/apex-pro-tkl-2023-gg-capture.md`. All `[EXPERIMENTAL]`. Invariants to keep in mind:
-  - **Hardware evidence is thin**: `ssgg rgb color FF0000` turned the board solid red (2026-10-14, GG stopped,
+  `docs/reconstructed/captures/apex-pro-tkl-2023.md`. All `[EXPERIMENTAL]`. Invariants to keep in mind:
+  - **Hardware evidence is thin**: `opengg rgb color FF0000` turned the board solid red (2026-10-14, GG stopped,
     user-confirmed) and one per-key frame lit one key (2026-10-21). Other colours, Linux hidraw and actuation are untested.
   - **Never write the on-board profile**: no read-back command exists, so any write replaces the board's other
     settings with a stale or synthetic blob. The code (`apex_pro_tkl_2023_profile.rs`) builds blobs; nothing sends them.
   - **No actuation or lighting read-back exists on this firmware** (Frida trace, 2026-10-21: GG never issues
     `GET_FEATURE`). Do not add read-back commands for `0x1628`.
-  - **GG overwrites ssgg** at about 19 fps while `SteelSeriesEngine.exe` runs. Stop GG before any hardware test.
+  - **GG overwrites opengg** at about 19 fps while `SteelSeriesEngine.exe` runs. Stop GG before any hardware test.
 
 ### Verification tooling (Windows)
 
@@ -153,8 +157,8 @@ the target process or GG's files. Record device, firmware and date for every res
 | What does a GG binary do (`HIDDLL.dll`, `SSEdevice.dll`)? | Ghidra, else `rea` MCP (Rizin/Cutter tools) | Ghidra is not on PATH on this machine; use `analyzeHeadless` if installed. Prefer Frida first, static analysis only when runtime tracing cannot answer. |
 | What config does GG store? | SQLite, read-only | `C:\ProgramData\SteelSeries\GG\apps\engine\db\database.db`, table `configurations`, column `settings`, `device_id` 242. Open with GG stopped. |
 
-A capture or trace proves what GG sends; it does not make an `ssgg` frame Confirmed. Confirmed needs the frame
-replayed from `ssgg` on hardware (see `.claude/rules/experimental-protocol.md`).
+A capture or trace proves what GG sends; it does not make an `opengg` frame Confirmed. Confirmed needs the frame
+replayed from `opengg` on hardware (see `.claude/rules/experimental-protocol.md`).
 
 Gotchas:
 - Stop GG: kill every `SteelSeries*` process, or the engine respawns. Restart from `C:\Program Files\SteelSeries\GG`
@@ -169,4 +173,4 @@ Gotchas:
 
 ## Backlog
 
-Tracked in `PLAN.md` only. Do not duplicate status here.
+Tracked in `docs/opengg/development/roadmap.md` only. Do not duplicate status here.

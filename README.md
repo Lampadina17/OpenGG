@@ -1,443 +1,214 @@
-# steelseriesgg-rs – SteelSeries GG for Linux
+# OpenGG
 
-[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-1.97.1%20stable-orange?style=flat-square)](https://www.rust-lang.org/)
-![GitHub repo size](https://img.shields.io/github/repo-size/Ven0m0/steelseriesgg-rs)
-[![Maintainability](https://qlty.sh/gh/Ven0m0/projects/steelseriesgg-rs/maintainability.svg)](https://qlty.sh/gh/Ven0m0/projects/steelseriesgg-rs)
+OpenGG is an open-source replacement for SteelSeries GG on **Windows and Linux**. It
+drives SteelSeries keyboards, headsets and mice directly over HID, and it ships both a
+command line and a desktop window built with Tauri 2.
 
-Open-source [SteelSeries GG](https://steelseries.com/gg/engine) replacement for Linux. Control SteelSeries keyboards and headsets: RGB lighting, GameSense-compatible server, profiles, and (optional) audio/Sonar integration.
+The binary is called `opengg`. There is no telemetry, no account and no background
+service installed by the program: the daemon is a normal process you start, or add to
+your login with `opengg autostart enable` on Windows.
 
-## Quickstart
+> [!WARNING]
+> **Experimental software.** One keyboard is tested end to end; the rest is not. A wrong write can leave a device
+> in a state the official software has to repair, so keep SteelSeries GG installed. Read
+> [supported devices](docs/opengg/reference/supported-devices.md) before writing anything to a keyboard.
+
+## What is tested
+
+The reference keyboard is the **Apex Pro Gen 3 (2024, `0x1640`, firmware 4.16.8)**. On it, everything below is
+tested on hardware, and every on-board change is checked byte for byte against what official GG writes:
+
+| Area | What you can do |
+|------|-----------------|
+| Key bindings | Remap any normal key, per config |
+| META bindings | Bind a key or a media key to META + key |
+| Actuation | Set each key's actuation point, 0.1–4.0 mm, or every key at once |
+| Dual actuation | Make a key also send a key or a media key when pressed deeper, and set where |
+| Configs | Read the five on-board configs and switch between them |
+| Lighting | Effects, brightness and per-key colours |
+| OLED | System Monitor screens (CPU, GPU, RAM, temperatures) and your own images |
+| Backup | Save the five configs to disk |
+
+Not yet: Rapid Trigger and its sensitivity (shown, not changed).
+
+Writing is on in every build, for this model only. Each write goes to a config that is not running, is read back
+twice, and only then is the keyboard switched back to it. OpenGG works from a whitelist of devices tested end to end; today it holds this keyboard only. Every other
+keyboard gets the lighting only: in the window its Keybind and OLED tabs are greyed out and a banner says why.
+Headsets and mice are not on the whitelist. Adding a model means testing it end to end, as this one was.
+
+## Other devices
+
+The project inherited support for many more SteelSeries devices. None of it is tested here. On 2026-12-07 every
+frame OpenGG sends was compared with the device specifications that ship with official GG:
+
+| Devices | Compared with GG |
+|---------|------------------|
+| Apex Pro (2019), Apex Pro TKL, Apex 7 TKL, Apex 5, Apex 9 TKL / Mini, Apex Pro TKL (2023), Apex 3 TKL | Lighting frame matches GG |
+| Apex 7, Apex 7 (2024), Apex 5 (2024), Apex Pro Mini (2022 and Gen 3), Apex Pro Mini Wireless, Apex 3, Apex 150 | Lighting frame **differs** from GG: likely not working |
+| Apex Pro TKL Gen 3 and the wireless TKLs | Right command, but report size or extra frames differ from GG |
+| Aerox 3/5/9, Prime Mini, Prime Wireless, Rival 5 | DPI, polling rate, colour and battery match GG |
+| Arctis Nova 7 family | Sidetone, mic volume, auto-off and status match GG |
+
+The Apex 7 on-board profile read, write and deploy and the Apex Pro TKL (2023) lighting were tested on hardware
+earlier in the project's history. The per-device detail is in
+[supported devices](docs/opengg/reference/supported-devices.md); the per-command evidence in
+[protocol status](docs/opengg/reference/protocol-status.md).
+
+Also included: a GameSense server on port `27301`, a Linux key remapper (`remap` feature, never run on hardware),
+an audio mixer on Linux (`audio`) and a Sonar client (`sonar`). macOS is not supported.
+
+## Install
+
+Prebuilt packages are produced by the Tauri bundler and are **unsigned**. Windows has a
+per-user NSIS installer and a per-machine MSI; Linux has a `.deb` and an AppImage, plus
+an Arch recipe.
+
+| Platform | Package | Notes |
+|----------|---------|-------|
+| Windows 10/11 | `OpenGG_<version>_x64-setup.exe` | Per-user, no administrator rights. |
+| Windows 10/11 | `OpenGG_<version>_x64_en-US.msi` | Per-machine, requires administrator rights. |
+| Debian/Ubuntu | `opengg_<version>_amd64.deb` | Installs the binary, desktop entry, udev rules and systemd **user** unit. |
+| Any Linux | `OpenGG_<version>_amd64.AppImage` | Single file. Install udev rules and the user unit by hand. |
+| Arch Linux | `packaging/arch/PKGBUILD` | `makepkg -si`; bump `pkgver` and fill `sha256sums` first. |
+
+No code-signing certificate is configured, so SmartScreen and browser download prompts
+may warn about an unknown publisher. Build the packages yourself or sign them before
+publishing. Full details are in [packaging/README.md](packaging/README.md).
+
+To build from source, including the Linux udev setup, see
+[docs/opengg/getting-started.md](docs/opengg/getting-started.md).
+
+## First run
+
+```text
+opengg devices                 # one row per physical device
+opengg gui                     # the desktop window only
+opengg                         # Windows: window + tray + daemon
+opengg daemon                  # daemon: screens, GameSense, saved lighting
+opengg stats                   # CPU, memory, GPU and temperatures
+```
+
+On Windows, launching `opengg` with no subcommand starts the window, the tray icon and
+the device control behind them; closing the window leaves the app in the tray. On Linux,
+no subcommand prints the help instead, because there is no tray app mode. `opengg gui`
+starts the window alone, without the daemon needed for live OLED statistics.
+
+Exit official SteelSeries GG before controlling hardware: its engine rewrites the
+keyboard about 19 times a second and will overwrite OpenGG's lighting. OpenGG warns when
+it detects the GG engine on Windows.
+
+On Windows, a second daemon in the same login session normally exits and leaves the
+keyboards and GameSense port to the first. Linux has no equivalent single-instance lock.
+
+## Command line at a glance
+
+| Group | Commands |
+|-------|----------|
+| Discovery | `devices`, `status`, `hid-logs` |
+| Lighting | `rgb color`, `rgb brightness`, `rgb effect`, `rgb off`, `rgb perkey …` |
+| Keyboards | `onboard …` (read, decode, backup). Key bindings and actuation are set in the desktop window. `actuation …` sends a live command GG does not use and has no effect on the keyboards tested |
+| Headsets | `headset status`, `headset sidetone`, `headset auto-off`, `headset mic-volume` |
+| Mice | `mouse status`, `mouse dpi`, `mouse poll-rate`, `mouse color` |
+| Profiles | `profile list`, `profile load`, `profile save`, `profile delete` |
+| System | `stats`, `screen preview`, `screen show`, `daemon`, `autostart …`, `server` |
+| Input | `remap run`, `remap list` (Linux, `remap` feature) |
+| Diagnostics | `validate`, `test-device`, `performance …`, `verify-performance`, `bug-report` |
+
+Every command has its own help: `opengg <command> --help`. The complete reference,
+including options and defaults, is [docs/opengg/guides/command-line.md](docs/opengg/guides/command-line.md).
+
+Examples:
 
 ```bash
-git clone https://github.com/Ven0m0/steelseriesgg-rs.git
-cd steelseriesgg-rs
-cargo build -r
-./target/release/ssgg devices
+opengg rgb color ff4400
+opengg rgb effect wave --speed 0.5
+opengg rgb perkey set-keys "W:red,A:green,S:blue,D:yellow"
+opengg onboard backup --out backups/apex2024
+opengg screen preview --event cpu --png cpu.png
 ```
 
-To run the daemon as a user service after installing the package:
+## Configuration and files
+
+Settings live in one TOML file; state and profiles live beside it.
+
+| File | Purpose |
+|------|---------|
+| `config.toml` | GameSense, lighting, polling rate, remap, stats and device overrides. |
+| `device_state.json` | Last lighting and brightness per physical device. |
+| `profiles/*.json` | Profiles saved by `opengg profile`. |
+| `logs/opengg_hid_diagnostics_*.log` | HID captures written when `--debug-hid` is used. |
+
+The location is the operating system's per-application configuration directory
+(`ProjectDirs::from("com", "opengg", "opengg")`): `%APPDATA%\opengg\opengg\` on Windows
+and `$XDG_CONFIG_HOME/opengg/` (usually `~/.config/opengg/`) on Linux. A missing
+`config.toml` falls back to the legacy `com.steelseries-gg/ssgg` directory once.
+
+An annotated file and every section are documented in
+[docs/opengg/guides/configuration.md](docs/opengg/guides/configuration.md).
+
+## Build and test from source
+
+```bat
+scripts\build.cmd --release
+scripts\test.cmd
+```
 
 ```bash
-systemctl --user daemon-reload
-systemctl --user enable --now ssgg.service
+bash scripts/build.sh --release
+bash scripts/test.sh
 ```
 
-## Features
+The minimum Rust version is declared in `Cargo.toml`; `rust-toolchain.toml` selects the
+stable channel. The default features include the desktop window (`gui`). `audio`,
+`sonar`, `remap` and `dev-tools` are opt-in; `dev-tools` only builds the probes and
+benchmarks in `src/bin/` and is never bundled. Do not use `--all-features` on Windows:
+`audio` and `remap` pull Linux-only dependencies.
 
-- **RGB lighting**: static, breathing, spectrum, wave, reactive, gradient, custom per-zone, off
-- **GameSense server**: HTTP API compatible with SteelSeries GameSense
-- **Profiles**: save/load device configurations
-- **Daemon mode**: background service with animations and GameSense overlays
-- **Audio mixer** (feature `audio`): domain model, PulseAudio/PipeWire wiring planned
-- **Sonar API** (feature `sonar`): control SteelSeries Sonar via HTTP (Sonar must be running)
+Requirements, platform packages, udev rules and build options are in
+[docs/opengg/getting-started.md](docs/opengg/getting-started.md). The test suite is risk-focused;
+its layout and focused checks are in [tests/README.md](tests/README.md).
 
-## Supported Devices
+## Documentation
 
-### Keyboards
-- Apex Pro / Apex Pro TKL / Apex Pro TKL 2023 (PID `0x1630` - pending hardware confirmation)
-- Apex 3 / Apex 3 TKL
-- Apex 5
-- Apex 7 / Apex 7 TKL
-- Experimental, never run on hardware (community-fork protocol data): Apex 9 TKL / Mini, Apex M750 (solid colour only),
-  Apex 5 / Apex 7 TKL / Apex Pro TKL / Apex Pro 2024 lighting
+| Start | |
+|-------|--|
+| [Getting started](docs/opengg/getting-started.md) | Build, install, udev permissions, first run |
+| [Documentation map](docs/README.md) | Every guide and reference page |
 
-### Mice (experimental, `ssgg mouse`)
-- Aerox 3 / 5 / 9 (incl. wireless), Prime Mini / Prime Wireless, Rival 3 Gen 2, Rival 5: DPI, poll rate, colour, battery.
-  Settings are not saved to the mouse's memory.
+**User guide** — [command line](docs/opengg/guides/command-line.md),
+[configuration](docs/opengg/guides/configuration.md), [desktop app](docs/opengg/guides/desktop-app.md),
+[lighting](docs/opengg/guides/lighting.md), [on-board profiles](docs/opengg/guides/onboard-profiles.md),
+[system monitor](docs/opengg/guides/system-monitor.md),
+[headsets and mice](docs/opengg/guides/headsets-and-mice.md), [key remapping](docs/opengg/guides/key-remapping.md),
+[diagnostics](docs/opengg/guides/diagnostics.md), [troubleshooting](docs/opengg/guides/troubleshooting.md).
 
-### Headsets
-- Arctis 1 / Arctis 1 Wireless
-- Arctis 5 / Arctis 7 / Arctis 7 (2019 Edition)
-- Arctis 9 / Arctis Pro / Arctis Pro Wireless
-- Arctis Nova Pro / Arctis Nova Pro Wireless
-- Arctis Nova Pro Omni (PID `0x2290` - pending hardware confirmation)
-- Arctis Nova 5 / Arctis Nova 3 / Arctis Nova 1
-- Arctis Nova 7 family (experimental, `ssgg headset`: status, sidetone, auto-off, mic volume; PID `0x22A1` and 14 others)
+**Reference** — [supported devices](docs/opengg/reference/supported-devices.md),
+[protocol status](docs/opengg/reference/protocol-status.md), [file formats](docs/opengg/reference/file-formats.md).
 
-## Installation
+**Development** — [index](docs/opengg/development/README.md),
+[architecture](docs/opengg/development/architecture.md), [workflow](docs/opengg/development/workflow.md),
+[new device captures](docs/opengg/development/adding-a-device.md), [roadmap](docs/opengg/development/roadmap.md),
+[desktop app internals](docs/opengg/development/desktop-app.md).
 
-### Prerequisites
+**How GG works (reverse-engineered)** — [index](docs/reconstructed/README.md):
+[engine](docs/reconstructed/engine.md), [keyboards](docs/reconstructed/devices/keyboards.md),
+[mice](docs/reconstructed/devices/mice.md), [headsets](docs/reconstructed/devices/headsets.md),
+[other devices](docs/reconstructed/devices/other-devices.md), [firmware](docs/reconstructed/firmware.md).
 
-- Linux with udev
-- Rust 1.97.1 (MSRV, pinned in `rust-toolchain.toml` and enforced via `rust-version` in `Cargo.toml`)
+[Changelog](docs/changelog.md) · [MIT license](LICENSE).
 
-No extra HID development packages are required for the default source build.
+## Project layout
 
-### Arch package
-
-```bash
-sudo pacman -U ssgg-*.pkg.tar.zst
+```text
+src/            Rust library, CLI and daemon
+src-tauri/      Tauri window and frontend assets
+tools/cpu-sensors/  Windows CPU sensor helper (workspace member)
+scripts/        Build, test and package entry points
+assets/         Linux udev rules, desktop entry, systemd user unit
+packaging/      Bundler assets and the Arch recipe
+tests/          Integration and frontend tests, profile fixtures
+examples/       Hardware read-back experiments
+docs/           opengg/: guides, reference, development; reconstructed/: how GG works
 ```
 
-What you get: `/usr/bin/ssgg`, systemd user unit, udev rules, docs.
-
-After install:
-```bash
-sudo usermod -aG input $USER
-sudo udevadm control --reload-rules
-sudo udevadm trigger
-systemctl --user daemon-reload
-systemctl --user enable --now ssgg.service   # optional
-```
-For boot without login: `sudo loginctl enable-linger $USER`.
-
-### Build from source
-
-```bash
-git clone https://github.com/Ven0m0/steelseriesgg-rs.git
-cd steelseriesgg-rs
-cargo build --release
-```
-
-For the optional `audio` feature on Debian/Ubuntu, install `libpulse-dev` first:
-
-```bash
-sudo apt install libpulse-dev
-```
-
-Binary: `target/release/ssgg`.
-
-The release profile uses link-time optimization, symbol stripping, and single codegen unit for an optimized binary.
-
-### Optional Build Optimizations
-
-The project includes optional build optimizations in `.cargo/config.toml`. These are not required but can improve build times:
-
-**sccache** (compilation cache):
-```bash
-cargo install sccache
-# Then uncomment the rustc-wrapper line in .cargo/config.toml
-```
-
-**lld** (faster linker):
-```bash
-# Debian/Ubuntu
-sudo apt install lld
-
-# Fedora
-sudo dnf install lld
-
-# Arch Linux
-sudo pacman -S lld
-
-# Then uncomment the lld line in .cargo/config.toml
-```
-
-### Device permissions (udev)
-
-```bash
-sudo rm -f /etc/udev/rules.d/99-steelseries.rules   # old name, if you installed it before
-sudo cp assets/70-steelseries.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules
-sudo udevadm trigger
-sudo usermod -aG input $USER
-```
-Logged-in desktop users get access through `uaccess` without the group. The `input` group is still
-needed for the daemon running outside a login session; log out/in to apply the group change.
-
-### Key remapper (optional, EXPERIMENTAL)
-
-`ssgg remap run` grabs a SteelSeries keyboard, rewrites key events and re-emits them through uinput. It is
-Linux-only, needs `cargo build --features remap`, and has not been run against real hardware yet. It can only
-remap one key to another key or to a chord (up to 4 keys); there are no macros, text typing or commands.
-
-```bash
-sudo cp assets/70-steelseries.rules /etc/udev/rules.d/   # includes the /dev/uinput rule (group `input`)
-sudo cp assets/ssgg-uinput.conf /etc/modules-load.d/     # load uinput at boot
-sudo modprobe uinput
-sudo udevadm control --reload-rules && sudo udevadm trigger
-```
-
-```toml
-[remap]
-device = "0x1628"        # optional USB product id filter; omit to use every SteelSeries keyboard
-
-[remap.bindings]
-caps_lock = "esc"
-f13 = ["left_ctrl", "left_shift", "t"]   # chord: pressed in order, released in reverse
-```
-
-`ssgg remap list` validates and prints the bindings. Stop a running remapper with Ctrl-C, or hold left Ctrl +
-right Ctrl + left Shift + right Shift for 2 seconds.
-The keyboard is grabbed exclusively while `remap run` is active.
-
-### Windows
-
-Windows builds work but are not the primary target. No udev rules or driver changes are needed.
-
-**Prebuilt binary**: download `ssgg-windows-x86_64.exe` and `sha256sums-windows.txt` from the
-[latest release](https://github.com/Ven0m0/steelseriesgg-rs/releases/latest), then check the hash in PowerShell:
-
-```powershell
-(Get-FileHash .\ssgg-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()
-Get-Content .\sha256sums-windows.txt
-Rename-Item .\ssgg-windows-x86_64.exe ssgg.exe
-.\ssgg.exe devices
-```
-
-Move `ssgg.exe` to a folder on your `PATH` to run it from anywhere.
-
-**Build from source**: install [rustup](https://rustup.rs) and the Visual Studio Build Tools with the
-"Desktop development with C++" workload (the `x86_64-pc-windows-msvc` target needs the MSVC linker), then:
-
-```powershell
-git clone https://github.com/Ven0m0/steelseriesgg-rs.git
-cd steelseriesgg-rs
-cargo build --release --locked
-.\target\release\ssgg.exe devices
-```
-
-Notes:
-
-- Quit SteelSeries GG before using `ssgg rgb`. GG's engine keeps rewriting the lighting and overrides `ssgg`;
-  `ssgg rgb` prints a warning while `SteelSeriesEngine.exe` is running. End every `SteelSeries*` process in Task
-  Manager, or the engine restarts itself.
-- The `audio` feature needs PulseAudio and does not build on Windows. `--features sonar` works.
-- There is no Windows service; run `ssgg daemon` in a terminal or from Task Scheduler at logon.
-- Config file: `%APPDATA%\steelseries-gg\ssgg\config\config.toml`.
-- `ssgg pollrate status` reports "unsupported on this driver" for USB devices; Windows HID drivers do not expose the
-  poll rate.
-
-## Usage
-
-### List devices
-
-```bash
-ssgg devices
-```
-
-### RGB lighting
-
-Set a static color:
-```bash
-ssgg rgb --color red
-ssgg rgb --color "#ff5500"
-```
-
-Set brightness:
-```bash
-ssgg rgb --brightness 80
-```
-
-Apply effects:
-```bash
-ssgg rgb --effect breathing --color cyan
-ssgg rgb --effect spectrum
-ssgg rgb --effect wave --direction left-to-right
-```
-
-Available effects: `static`, `breathing`, `spectrum`, `wave`, `reactive`, `gradient`, `off`
-
-### Profiles
-
-Save current configuration:
-```bash
-ssgg profile save my-profile
-```
-
-Load a profile:
-```bash
-ssgg profile load my-profile
-```
-
-List profiles:
-```bash
-ssgg profile list
-```
-
-### Audio mixer (feature `audio`)
-
-View audio status:
-```bash
-ssgg audio status
-```
-
-Set volume:
-```bash
-ssgg audio volume --channel master --level 75
-```
-
-Mute/unmute:
-```bash
-ssgg audio mute --channel game
-ssgg audio unmute --channel game
-```
-
-Adjust chat mix:
-```bash
-ssgg audio chat-mix --balance 25
-```
-
-### SteelSeries Sonar (feature `sonar`)
-
-The Sonar integration provides direct control over the SteelSeries Sonar audio device through its HTTP API. Sonar must be running for these commands to work.
-
-View Sonar status:
-```bash
-ssgg sonar status
-```
-
-Discover the dynamic Sonar API port:
-```bash
-ssgg sonar discover
-```
-
-List audio devices:
-```bash
-ssgg sonar devices
-```
-
-Set volume for a channel (classic mode):
-```bash
-ssgg sonar volume master 80
-ssgg sonar volume game 100
-ssgg sonar volume chat 75
-```
-
-Get current mode:
-```bash
-ssgg sonar mode
-```
-
-Control streamer mode volumes:
-```bash
-# Set monitoring volume
-ssgg sonar streamer monitoring master 75
-ssgg sonar streamer monitoring game 80
-
-# Set streaming volume
-ssgg sonar streamer streaming master 90
-```
-
-List available configurations:
-```bash
-ssgg sonar configs
-```
-
-### GameSense server
-
-Start the GameSense HTTP server:
-```bash
-ssgg server
-```
-
-The server runs on port 27301 by default and is compatible with games that support SteelSeries GameSense.
-
-### Daemon mode
-
-Run as a background daemon with device control and GameSense server:
-```bash
-ssgg daemon
-```
-
-The daemon will run in the foreground and can be stopped gracefully with Ctrl+C or `systemctl --user stop ssgg.service` when running as a systemd service.
-
-Run as systemd user service:
-```bash
-systemctl --user daemon-reload
-systemctl --user enable --now ssgg.service
-journalctl --user -u ssgg.service -f
-```
-
-### Device diagnostics and testing
-
-View HID device logs:
-```bash
-ssgg hid-logs
-```
-
-Run device self-test:
-```bash
-ssgg test-device
-```
-
-Verify device performance metrics:
-```bash
-ssgg verify-performance
-```
-
-Run HID report fuzzing (development tool):
-```bash
-ssgg fuzz
-```
-
-## Configuration
-
-Configuration is stored in `~/.config/ssgg/config.toml`:
-
-```toml
-[gamesense]
-enabled = true
-bind = "127.0.0.1"
-port = 27301
-
-[audio]
-master_volume = 100
-game_volume = 100
-chat_volume = 100
-
-[general]
-default_profile = "default"
-debug = false
-```
-
-## Feature Flags
-
-- `audio` - Enable audio mixer with PulseAudio/PipeWire support
-- `sonar` - Enable SteelSeries Sonar API integration
-- `remap` - Enable the evdev key remapper (`ssgg remap run`, Linux only, experimental)
-
-By default, no optional features are enabled. The Arch package ships with default features only.
-
-Build with audio support:
-```bash
-cargo build --release --features audio
-```
-
-Build with all features:
-```bash
-cargo build --release --all-features
-```
-
-## Helper binaries
-
-The project includes developer and testing utilities:
-
-- `discover_actuation` - Probe actuation firmware commands (development tool)
-- `sonar_control` - SteelSeries Sonar HTTP API exerciser (requires `sonar` feature)
-
-## Dependencies
-
-| Crate | Purpose |
-|-------|---------|
-| hidapi | HID device communication (exact version pin, see `Cargo.toml`) |
-| tokio | Async runtime |
-| axum | GameSense HTTP server |
-| reqwest | Sonar HTTP client (optional, `sonar` feature) |
-| serde / serde_json | Serialization |
-| clap | CLI argument parsing |
-| tracing / tracing-subscriber | Logging |
-| thiserror / anyhow | Error handling |
-| libpulse-binding | Audio integration (`audio` feature) |
-| sysinfo | System diagnostics |
-| tabled | Terminal table output |
-| colored | Colored terminal output |
-| indicatif | Progress indicators |
-| chrono | Timestamps for diagnostics |
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Contributing
-
-Issues and PRs are welcome. Please run `cargo fmt && cargo clippy --all-targets --locked` before submitting.
-
-Device not supported yet? Record a guided capture of SteelSeries GG with `scripts/capture-device.ps1` and
-share it; see [docs/development/adding-hardware.md](docs/development/adding-hardware.md).
-
-## Acknowledgments
-
-- [hidapi](https://crates.io/crates/hidapi) - HID access
-- [apex-tux](https://github.com/not-jan/apex-tux) and apex7tkl_linux - keyboard inspiration
+`target/` and `gen/` are generated by the build and can be deleted.

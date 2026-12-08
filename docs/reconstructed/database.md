@@ -1,9 +1,9 @@
-# GG Database Schemas
+# GG's databases
 
 Three SQLite databases used by GG, read on 2026-05-26 unless noted. All are locked while GG runs: stop
 GG and open read-only, or copy first. Field meanings for the Apex Pro TKL 2023 per-key settings were
 re-checked against controlled USB captures on 2026-10-14; where they differ, the capture note
-[apex-pro-tkl-2023-gg-capture.md](apex-pro-tkl-2023-gg-capture.md) wins.
+[apex-pro-tkl-2023.md](captures/apex-pro-tkl-2023.md) wins.
 
 | Database | Path | Size | Purpose |
 |----------|------|------|--------|
@@ -67,7 +67,7 @@ The `settings` column holds the currently-deployed device state as JSON. Top-lev
 | `meta_toggle_hid` | `{no_live_deploy: 1, code: 240}` | FN key HID code |
 | `mappings` | `{no_live_deploy: 1, button_mappings: {buttons: [...]}}` | Per-key function remaps |
 | `hall_thresholds` | `{keys: [{hid, l, h}]}` | Per-key actuation (`h`) and reset (`l`) points |
-| `second_actuation_thresholds` | `{keys: [{hid, l, h}]}` | Meaning unknown |
+| `second_actuation_thresholds` | `{keys: [{hid, l, h}]}` | Per-key *second* actuation point: the depth a key must reach to fire its dual binding |
 | `oled_display` | `{data: [u8; 1024]}` | 128×64 1-bpp bitmap, row-major |
 | `apex_2022_oled_display_sequence` | object | OLED animation sequence |
 
@@ -81,11 +81,56 @@ The `settings` column holds the currently-deployed device state as JSON. Top-lev
 - `h`: actuation point, `l`: reset point, both raw sensor values
 - The scale is non-linear. Known actuation points: 0.1 mm = 5, 1.0 mm = 21, 2.0 mm = 57, 3.0 mm = 134;
   GG's default is `h` 21 / `l` 18 (capture note). A linear "25 units per mm" reading is wrong.
+- GG's own UI converts millimetres to these raw pairs with a per-family table; see
+  [The millimetre tables](#the-millimetre-tables) below.
+
+#### The millimetre tables
+
+GG's renderer ships one millimetre-to-raw table per keyboard family, and hands it to the engine as
+`actuationMapping`. The families are named in the bundle's own registry (`"./<family>/configuration"`),
+and the table of a family is the one its configuration module names. The tables read out of the
+installed GG on 2026-10-29:
+
+| GG family | USB product ID | where the table lives in the bundle | 1.8 mm |
+|-----------|----------------|-------------------------------------|-------|
+| `apex_pro` | 0x1610 | module 37522, export `Wp` | `46:50` |
+| `apex_pro_tkl` | 0x1614 | module 37522, export `Wp` | `46:50` |
+| `apex_pro_mini` | 0x161e | module 50040, `baseActuationMapping` | `46:50` |
+| `apex_pro_mini_wireless` | 0x1626 | module 43788, inline | `46:50` |
+| `apex_pro_tkl_2022` | 0x1628 | module 75e3, `baseActuationMapping` | `42:47` |
+| `apex_pro_tkl_wireless` | 0x1632 | module 75e3, `baseActuationMapping` | `42:47` |
+| `apex_pro_2024` | 0x1640 | module 86172, inline | `42:46` |
+| `apex_pro_tkl_2024` | 0x1642 | module 77184, inline | `37:40` |
+| `apex_pro_tkl_wireless_2024` | 0x1646 | module 91737, inline | `38:41` |
+| `apex_pro_mini_2024` | 0x1648 | module 15048, inline | `42:46` |
+
+The Apex 9 (0x1620, 0x1634) has no `actuationMapping` at all: GG gives it no adjustable actuation
+point, and its `hall_thresholds` hold a fixed value.
+
+Every family defaults to **1.8 mm**, except the Apex Pro Mini (2024), whose default is **1.9 mm**
+(`46:50`).
+
+The legacy Apex Pro and Apex Pro TKL keep a second table in the same module, `w5`, with ten levels
+(`1 → 19:20` … `10 → 200:210`) and a default of level 5; their family configuration overrides it
+with the millimetre table above, so the millimetre table is the one the renderer uses.
+
+The tables are the values GG writes, not a calibration of the hardware: a keyboard whose stored raw
+values are not one of the steps of its table has no distance to show, and the editor falls back to
+the raw values.
+
+`src/gui/actuation.rs` holds these tables, and the editor uses them to show and set the actuation
+point of a key in millimetres.
 
 #### `second_actuation_thresholds`
 
-Same `{hid, l, h}` structure as `hall_thresholds`. All zero in the 2026-10-14 config; where it lands in
-the on-board profile is unknown. It is not the Rapid Trigger switch (that is `release_mode`).
+Same `{hid, l, h}` structure as `hall_thresholds`, but the depth a key must reach to fire its
+**dual binding** (the binding stored in `button_second_actuation_mappings`). The same 68 keys carry
+both tables, and only the keys with an analog switch have an entry.
+
+`h = 255` (with `l = 255`) means the key has **no** second actuation point; that is the state of
+every key on the keyboards read so far, and GG then refuses to assign a dual binding to the key
+("A Dual Actuation level must be set on the key before you can assign a dual binding"). The value is
+per device family, not universal.
 
 #### `mappings.button_mappings.buttons[]`
 
@@ -95,6 +140,21 @@ the on-board profile is unknown. It is not the Rapid Trigger switch (that is `re
 
 - `function: 81` = passthrough (standard keypress)
 - Other function values = macro/media/custom action
+
+#### `mappings.button_second_actuation_mappings.buttons[]`
+
+The **dual binding** layer, present only on the keyboards with a second actuation point (the Apex Pro
+family). Same entry shape as `button_mappings.buttons[]`, one entry per key with an analog switch
+(68 of them on the 2022/2024 family).
+
+GG's own rules for this layer, read from the engine bundle:
+
+- a key needs a second actuation point (above) before it can carry a dual binding;
+- the second point must be **deeper** than the primary one;
+- a keyboard holds at most **8** dual bindings.
+
+The layer is empty in every configuration read so far: GG ships every second actuation point
+deactivated, so no dual binding is set by default.
 
 #### `oled_display.data`
 
@@ -142,7 +202,7 @@ meaning is unknown.
 
 GG does not send per-setting HID commands. After every change it rewrites the whole 12,500-byte on-board
 profile, which holds per-key tables for actuation, reset, release mode and Rapid Trigger sensitivity.
-Offsets, slot map and the unsolved checksum are in the capture note. ssgg's `0x2D` actuation command is
+Offsets, slot map and the unsolved checksum are in the capture note. opengg's `0x2D` actuation command is
 `[EXPERIMENTAL]` and is not what GG sends.
 
 ---
@@ -264,7 +324,7 @@ in the engine DB `hall_thresholds`. The 23 `0` keys are the ones with no slot in
 | `idle` | After `idleTimeMs` ms of inactivity |
 | `reactive` | Key-press overlay on top of base/idle |
 
-ssgg has no idle or reactive lighting state.
+opengg has no idle or reactive lighting state.
 
 ### Complete zone map — Apex Pro TKL 2023
 
@@ -389,7 +449,7 @@ ssgg has no idle or reactive lighting state.
 **Notes**:
 - HID 240 (FN key) has no standard USB HID usage. SteelSeries assigns 0xF0 as a synthetic ID.
 - PrintScreen, ScrollLock and Pause have no key of their own.
-- `unique_id` values encode (x, y) bitmap position as 64-bit integers; decoding is unnecessary for ssgg since `hid_code` identifies keys directly.
+- `unique_id` values encode (x, y) bitmap position as 64-bit integers; decoding is unnecessary for opengg since `hid_code` identifies keys directly.
 
 ---
 
@@ -513,9 +573,9 @@ Filters 1–5 enabled by default; 6–10 off.
 Valorant Pro, CS:GO Pro, Apex Legends, COD Warzone, Fortnite Pro, League of Legends, FPS Footsteps.
 Each carries game-specific EQ tuning in its `data` JSON.
 
-### Relation to ssgg
+### Relation to opengg
 
-ssgg does not read this database. `SonarClient` (`src/audio/sonar.rs`, feature `sonar`) talks to Sonar's
+opengg does not read this database. `SonarClient` (`src/audio/sonar.rs`, feature `sonar`) talks to Sonar's
 local HTTP API: configs (list, select), channel volume and mute, chat mix, classic/streamer mode and
 stream redirections. EQ and mic DSP parameters are not implemented.
 

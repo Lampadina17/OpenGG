@@ -1,8 +1,10 @@
 # Apex 7 (wired, PID 0x1612): SteelSeries GG wire capture
 
+> Written before the rename: `ssgg` in this note is the binary now called `opengg`.
+
 Status: the on-board profile **read, write and deploy are confirmed on hardware** on an Apex 7 (`0x1612`)
 under Linux (2026-10-20): every frame below that `ssgg` sends has been put on the wire and answered by that
-keyboard, and the command statuses are listed in `.claude/rules/experimental-protocol.md`. The **payload
+keyboard, and the command statuses are listed in `docs/opengg/reference/protocol-status.md`. The **payload
 contents are understood**: the crate's codec decodes and encodes every block of the table below - header,
 name, lighting fields, the META byte, all four mapping tables, Rapid Tap, the GUID and its padding, the tail
 checksum - and `encode` is verified frame for frame against captured clean and modified profiles. The OLED
@@ -20,9 +22,10 @@ untested.
 Two USBPcap captures of official SteelSeries GG on the same keyboard, taken on **the same firmware** (the
 `90 00` poll answers `4.16.8`): a **read capture** (GG running a profile read session) and a **write capture**
 (2026-10-20, 677,636 bytes). Nothing differs between them except direction - every payload in both is schema
-`B`. Frame counts quoted below are from those captures. The write frames are extracted by
-`scripts/gg-write-frames.py`; its manifest (`tests/fixtures/onboard-write-apex7.manifest.txt`, 122 lines) is
-in git history, not in the current tree.
+`B`. Frame counts quoted below are from those captures. The write frames were extracted with a
+historical Python helper; that helper and its manifest
+(`tests/fixtures/onboard-write-apex7.manifest.txt`, 122 lines) are in git history,
+not in the current tree.
 
 ## Transport
 
@@ -51,7 +54,7 @@ a pull, the firmware poll's answer and the write answers.
 
 Transfers run on the handle the device manager opened for the collection and keep open for the whole transfer:
 `usbhid` polls a collection's interrupt endpoint only while a descriptor on that node is open, so the pacing
-packets and answers arrive only on a handle that stays open (`apex_7.rs`, module header).
+packets and answers arrive only on a handle that stays open (`apex_7/mod.rs`, module header).
 
 ## Firmware poll (output report, `0x90`)
 
@@ -137,7 +140,7 @@ payload read (feature, 642) 83 00 | buffer offset u16 LE | size u16 LE | 00 …
   answers `03 | 0b 00`. The first two payload bytes are the schema word. The first 512-byte read of the same
   file answered `03 | 0b 00 43 6f 6e 66 69 67 20 31 …` — schema word at offset 0, profile name at offset 2.
 
-Read geometry (a fact of the device, not a tunable — `apex_7_profile.rs`):
+Read geometry (a fact of the device, not a tunable — `protocol/macho/profile.rs`):
 
 | Number | Value |
 |--------|-------|
@@ -160,15 +163,20 @@ The payload is GG's own struct: `profile_all_settings_struct` (schema `0x000A`, 
 `profile_all_settings_schema_b_struct` (schema `0x000B`, 11,696 bytes) in the engine's protocol files, whose
 byte comments give every offset below. Both captures are schema `B` (the Rapid Tap block added): the engine's
 decoder lists firmware `4.16.3` as the switch to schema `B`
-(`apex_7_profile::SCHEMA_B_FIRMWARE_VERSION`, documentation only), and every payload seen on the wire - 241
+(`protocol::macho::profile::SCHEMA_B_FIRMWARE_VERSION`, documentation only), and every payload seen on the wire - 241
 read answers and the write capture's 11,696-byte payloads - starts `0B 00`. The read never compares a firmware
 version with anything, it takes the schema from the word it probes. The engine's structs carry one leading
 constant id byte that is not part of the file, so the assembled image has no id byte. `decode` (in
-`apex_7_profile.rs`) reads every block of this table into named JSON fields, and `encode` writes all of them
+`protocol/macho/profile.rs`) reads every block of this table into named JSON fields, and `encode` writes all of them
 back and recomputes the tail checksum, so a report the read path produced round-trips byte for byte; the two
 blocks declared as byte arrays are carried through as hex and parsed on the side for display.
 
 Schema A is 11,648 bytes and schema B is 11,696; they share every offset below except the rows marked.
+
+**This table is the Apex 7's.** The Apex Pro family speaks the same frames but uses different payload
+lengths per schema word - 11,788 (A), 12,348 (B/C), 12,508 (D/E) and 12,560 (F, the Apex Pro 2024's
+`0x000F`). See section 11 of [specifications.md](../specifications.md) for the Pro
+layouts; do not reuse the offsets below for a Pro image.
 
 | Offset | Length | Content |
 |----------------|--------|---------|
@@ -191,7 +199,7 @@ Schema A is 11,648 bytes and schema B is 11,696; they share every offset below e
 **The OLED block (1385, 640 bytes) is encoded as-is.** `decode` copies it whole into `oled.bytes_hex` and
 `encode` writes those bytes back untouched, so a write sends exactly the bytes a read produced; the engine ships
 the field as a `bytearray` and parses nothing inside it. The conversion between those bytes and a picture exists
-only in `tools/profile-gui`: it rasterises 128×40 monochrome pixels (8 px per byte, 16 bytes per row, bit 7 of
+only in the profile editor (`ssgg gui`): it rasterises 128×40 monochrome pixels (8 px per byte, 16 bytes per row, bit 7 of
 each byte the left pixel) for the drawn screen, the Clear / Invert controls and the PNG export, and writes a
 bitmap back into the same JSON field. **That geometry and bit order are confirmed on an Apex 7 (`0x1612`)**: the
 operator took the image GG paints on the panel, decoded it into bytes, and read those bytes back from the
@@ -217,62 +225,73 @@ Mapping tables use GG's `key_mapping`: a function byte plus **four** key codes (
 Function selectors seen in GG's config: `0x00` deactivated, `0x01`-`0x08` mouse buttons, `0x30` CPI, `0x31`/`0x32`
 mouse wheel, `0x33`/`0x34` pan, `0x51` combo key (GG's factory layer binds every key to itself: `0x51` + its own HID
 code), `0x61` media key, `0x62` META, `0x71` macro; anything else is `unknown`. Mapping **slot** to key is GG's
-`device-offset-lookup-table`, carried in `apex_7_profile.rs` as `OFFSET_TO_HID` / `HID_TO_OFFSET`; slots
+`device-offset-lookup-table`, carried in `protocol/macho/profile.rs` as `OFFSET_TO_HID` / `HID_TO_OFFSET`; slots
 `120..127` are not keys but the `0xF1..0xF8` function codes carrying the wheel and media bindings.
 
-The macro block is carried through by decode and encode as one 9,600-byte byte array; the record split below is
-the `[EXPERIMENTAL]` grammar this project derived from it, used when reporting a profile - a write never needs
-it, it sends the block's own bytes back. Records start with marker `0x77`:
+The macro block is carried through by decode and encode as one 9,600-byte byte array. The record split is
+GG's own grammar, read out of two places that agree on every byte: the block a keyboard with GG
+macros wrote (`Some rebounds`, five records of 28, 28, 28, 16 and 12 bytes) and the engine that
+converts the macros of a profile (`pkg/models/macro/convert.libsteelTranslateMacroToOnboard` of the
+GG bundle). Records start with marker `0x77`:
 
 ```
-header  0x77 | mode u8 | id u16 LE | flags u16 LE | interval u16 LE    (8 bytes)
-press   0x02 | key | 0x01 0x01 | word u16 LE | ms u16 LE               (8 bytes)
-release 0x02 | key | 0x01 0x00                                         (4 bytes)
-delay   0x04 | 0x00 | ms u16 LE                                        (4 bytes)
+header  0x77 | playback u8 | events u16 LE | flags u16 LE | delay u16 LE     (8 bytes)
+key     0x02 | key u8 | 0x01 | direction                                    (4 bytes)
+wait    0x04 | 0x00 | ms u16 LE                                            (4 bytes)
+mouse   0x00 | button bit u8 | 0x00 | direction                             (4 bytes)
+wheel   0x01 | 0x00 | 0x00 | direction                                     (4 bytes)
+tilt    0x0C | 0x00 | 0x00 | direction                                     (4 bytes)
 ```
 
-Modes seen: `1` = play once, stepping `interval` ms between actions; `4` = play again every `interval`
-(a mode-4 record with `interval` 5000 presses `4`, which is the META + Insert binding of profile 1). A `0x71`
-mapping row carries `record ordinal × 7` in its third code byte, so `index / 7` names the record
-(`MACRO_INDEX_STRIDE`, `[EXPERIMENTAL]`: every binding a read carried resolved that way, and the press `word`
-(4 in every press seen) is unexplained).
+The word behind the playback type is the number of the events of the record, the two bytes behind it
+are the flags GG writes (`01 01`) and the last word is the delay between two plays, in milliseconds
+(GG's own default is 15). The playback types are GG's: `1` plays once, `2` repeats, `3` repeats
+while the key is held, `4` toggles, `5` holds.
+
+A `0x71` mapping row carries the **offset of its record in the block, in four-byte units**: the
+first record is at 0, a record of 28 bytes is at 7. The bindings of the profile with GG macros carry
+0, 7, 11 and 21, and they name the records at 0, 7 (both 7 and 11 fall inside it) and 21.
 
 **Checksum**: the little-endian u32 at the payload tail is the STM32 hardware CRC-32 (poly `0x04C11DB7`, init
 `0xFFFFFFFF`, no input/output reflection, no final XOR) over `payload[0..len-4]` read as little-endian 32-bit
 words — the same rule as the 2023-family profile blob, and the same function
-(`apex_pro_tkl_2023_profile::profile_checksum`, re-exported as `apex_7_profile::compute_checksum`). It verifies
+(`apex_pro::tkl_2023::profile::profile_checksum`, re-exported as `protocol::macho::profile::compute_checksum`). It verifies
 on a factory read: slot 0, schema B → `0xAE57B9DC` over `payload[0..11692]`. `decode`
 reports stored and computed words; `encode` recomputes and ignores the stored word.
 The 64-bit FNV-1a digests in the read report are identity hashes for comparing reads
-(`apex_7_profile::fnv1a_64`), not protocol checksums.
+(`protocol::macho::profile::fnv1a_64`), not protocol checksums.
 
-## Macro decode: partial, display-only
+## Macro decode: the grammar of GG
 
-`decode` walks the macro block into a record list (`apex_7_profile::decode_macros`), and `tools/profile-gui`
-displays it: the Macro panel lists every record the walk produced (mode, id, interval, flags, its keystrokes, the
-keys bound to it, its raw bytes), a key bound with `0x71` shows the same record in its own panel, and the binding
-select offers the decoded records as bind targets. At the moment, only five most recently written to keyboard
-macros are read here.
+`decode` walks the macro block into a record list (`protocol::macho::profile::decode_macros`), and the profile editor
+(the Keybind page of the window) displays it: the Macro panel lists every record the walk produced (the
+playback, the delay, the flags, its events, the keys bound to it, its raw bytes), a key bound with `0x71`
+shows the same record in the summary of the key, and the binding select offers the decoded records as bind
+targets.
 
 What is **not** supported, and the limits that go with it:
 
-- **No macro editing.** Nothing in `ssgg` or the GUI composes, inserts, deletes, reorders, trims or renames a
-  record. The page can rebind a key to a record - it writes `ordinal * 7` into the third code byte of the
-  binding - and it cannot touch the record's actions.
-- **The record list is never encoded.** A write takes `macro_data.bytes_hex`, the block as the read recorded it,
-  and sends it verbatim; the decoded list in `macros` is not serialised, so a list that disagrees with the bytes
-  has no effect on what the keyboard gets.
-- **The walk is best-effort.** The list has no length word and no stride, so the walker stops at the first byte
-  that is neither the zero pad nor a `0x77` record start, and returns the records up to that point with a note in
-  `macro_note`. `ssgg` has seen real GG blocks whose bytes its grammar rejects. A report carrying such a note and
-  no `bytes_hex` is refused by the write path (`OnboardWriteError::MacroRecordNote`).
-- **Bytes inside a record are unconfirmed.** `flags` is `01 01` in every record seen and is unexplained; the only
-  modes measured are `1` and `4`; `id` is read as GG's database id. The binding stride 7 is `[EXPERIMENTAL]` -
-  every binding measured resolved by `index / 7`, and the largest binding seen (117 = 7 × 16 + 5) needs 17
-  records, the same order of size as the 9,600-byte block.
+- **The macro records are composed, and the block is written back.** `macros::MacroRecord` is a macro (the
+  playback, the delay and its events) and `macros::encode_block` packs the records into the 9,600-byte block;
+  the profile editor writes the block it composed into the document, so a write carries the macros of the page and
+  not the ones the read found. What the page cannot do is *record* a macro from a live keystroke capture: the
+  editor composes the sequence by hand.
+- **The walk follows the number of the events.** Every record says how many events it holds, so the walk lands
+  on the record that follows; a zero byte is a gap between the records and is stepped over. The walk stops at
+  the first byte that is neither the zero pad nor a `0x77` record start, and returns the records up to that
+  point with a note in `macro_note`. A report carrying such a note and no `bytes_hex` is refused by the write
+  path (`OnboardWriteError::MacroRecordNote`).
+- **Bytes inside a record are unconfirmed.** The flags are `01 01` in every record seen and are unexplained;
+  the playback types are GG's own, but only `1` and `4` were measured in a profile. The index of a binding is
+  the offset of its record in the block, in four-byte units: the bindings of the profile with GG macros carry
+  0, 7, 11 and 21 and they name the records at 0, 7 and 21, so the rule holds on real bytes. It is still
+  unconfirmed on the wire until a macro written by `opengg` is read back.
 - **Macro names are not in the payload.** The name and the macro as GG displays it live in GG's own database
-  (`db\database.db`); the payload carries packed records only, which is why the panel labels a record by ordinal,
-  mode and action count and not by name.
+  (`db\database.db`); the payload carries packed records only, which is why the panel labels a record by its
+  position, its playback and its events and not by name.
+- **The binding of a key to a macro moves when a macro is deleted.** A binding names a record by its offset in
+  the block, so deleting a record moves the ones behind it; the editor re-points them, and a key whose record is
+  gone keeps a name that resolves to nothing, the way GG leaves a key bound to a macro it deleted.
 
 ## Profile write: open (`0x88`), buffer write (`03 00`), push (`0x05`), commit (`0xEB`)
 
@@ -310,7 +329,7 @@ The payload can come from a JSON (`onboard decode` report → `encode_json`) or 
 `onboard read --bin` wrote.
 
 **Verification**: an on-board write has no read-back frame. A write is checked from the device by reading the
-slot back with the read path and diffing the payload (`apex_7_profile::image_diff` / `payload_diff`), and
+slot back with the read path and diffing the payload (`protocol::macho::profile::image_diff` / `payload_diff`), and
 `ssgg` prints "read the slot back before trusting it" whenever the frames it sent do not match its plan.
 
 ## Where GG's own words are
@@ -325,10 +344,10 @@ slot back with the read path and diffing the payload (`apex_7_profile::image_dif
   `device-offset-lookup-table`, `profile_size` = `0xA000`, `macro-data-size` = 9600, the profile slot range
   `(range 1 5)`, and `load-profile-with-pause`. The **init-sequence descriptor** in those files is what names
   the chain's frames, `DriverModeEnable` among them.
-  The code cites these files by line next to the constants they give (`apex_7_profile.rs`).
+  The code cites these files by line next to the constants they give (`protocol/macho/profile.rs`).
 - GG's stored per-device config as JSON: `C:\ProgramData\SteelSeries\GG\apps\engine\db\database.db`, table
   `configurations`, column `settings`. Open it read-only with GG stopped.
-- Reference profiles live in `tools/profile-gui/examples/`: `sample-identity.{bin,json}` (decode of a real
+- Reference profiles live in `tests/fixtures/profile/`: `sample-identity.{bin,json}` (decode of a real
   stock slot — name `Config 3`, macro block all zero, 11,696 bytes, trailing checksum word equal to the CRC the
   crate computes) and `sample-remap.{bin,json}` (that decode with base remaps written in, the meta colour
   edited, name `Remapped`).
