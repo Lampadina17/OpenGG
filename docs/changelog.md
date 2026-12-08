@@ -29,6 +29,13 @@ with the GitHub workflows, so new entries are written by hand.
 
 ### Added
 
+- More keyboards get their own lighting frame (from upstream, `[EXPERIMENTAL]`, untested here): the Apex 3 `0x161A`
+  (ten zones, `0x0B` / `0x0A`), the Apex Pro Mini `0x161E` and Mini (2024) `0x1648` and the Apex 9 Mini `0x1620`
+  (the `0x40` frame with the Mini layout, US keys only), the Apex 5 (2024) `0x1650` (`0x3A`), and the new Apex Pro
+  TKL (2024) Cyber `0x1660` and Steel `0x1662`. The Apex Pro TKL `0x1614` polls its firmware (`90 00`) and takes the
+  Gen 3 frame on 1.19.7+ firmware. The Apex 3 refuses zone effects, per-key effects and key mapping, which would
+  send it the generic `0x21` frames. `rgb perkey` names the `0x1614`'s keys, ISO keys included.
+
 - `opengg rgb perkey` names the keys of the Apex Pro Gen 3 (`0x1640`): the full-size Apex Pro map without Menu, plus
   the ISO keys `#` and `ISO\` on both Apex Pro boards; `perkey test-matrix` and `set-region` take `0x`-prefixed hex
   or decimal (from upstream).

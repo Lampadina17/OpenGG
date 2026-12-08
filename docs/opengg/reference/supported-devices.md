@@ -49,27 +49,29 @@ specification gives the PID: `macho` (the frames `88`/`03`/`05`/`EB`/`89`) or `a
 | PID | Model | GG specification | Protocol | Lighting | Other evidence |
 |-----|-------|------------------|----------|----------|----------------|
 | `0x1640` | Apex Pro Gen 3 | `apex_pro_2024` | macho | **Tested** | See above |
+| `0x1660` | Apex Pro TKL (2024) Cyber | `apex_pro_tkl_2024_cyber` | apex_2022 | **Differs** as `0x1642` (643 bytes after a `0x4B` init; GG 645, no init) | New PID, 2026-12-08 |
+| `0x1662` | Apex Pro TKL (2024) Steel | `apex_pro_tkl_2024_steel` | apex_2022 | **Differs** as `0x1642` | New PID, 2026-12-08 |
 | `0x1642` | Apex Pro TKL Gen 3 | `apex_pro_tkl_2024` (= TKL 2023) | apex_2022 | **Differs**: `0x40` is right, but OpenGG sends 643 bytes after a `0x4B` init; GG sends 645 bytes, no init | — |
 | `0x1644` | Apex Pro TKL Wireless Gen 3, receiver | `apex_pro_tkl_wireless_2024_dongle` | apex_2022 wireless | Matches (`0x61`); OpenGG adds a `0x4B` init GG does not send | A code note records `0x61` working on hardware |
 | `0x1646` | Apex Pro TKL Wireless Gen 3, cable | `apex_pro_tkl_wireless_2024_keyboard` | apex_2022 wireless | **Differs**: OpenGG `0x61`, GG `0x21` | Same code note |
-| `0x1648` | Apex Pro Mini Gen 3 | `apex_pro_mini_2024` | apex_2022 | **Differs**: generic `21 FF` frame; GG `0x40`, 513 bytes | — |
+| `0x1648` | Apex Pro Mini Gen 3 | `apex_pro_mini_2024` | apex_2022 | Matches (`0x40`, 513 bytes, Mini layout, US keys only) since 2026-12-08 | — |
 | `0x1628` | Apex Pro TKL (2023) | `apex_pro_tkl_2022` | apex_2022 | **Tested** (solid colour, one per-key frame); matches GG (`0x40`, 645 bytes) | Actuation command `0x2D` is a no-op: GG writes the profile instead |
 | `0x1630` | Apex Pro TKL Wireless (2023), receiver | `apex_pro_tkl_wireless_dongle` | apex_2022 wireless | Matches (`0x61`), plus a `0x4B` init GG does not send | — |
 | `0x1632` | Apex Pro TKL Wireless (2023), cable | `apex_pro_tkl_wireless_keyboard` | apex_2022 wireless | **Differs**: OpenGG `0x61`, GG `0x21` | — |
-| `0x161E` | Apex Pro Mini (2022) | `apex_pro_mini` | apex_2022 | **Differs**: generic `21 FF`; GG `0x40`, 513 bytes | — |
+| `0x161E` | Apex Pro Mini (2022) | `apex_pro_mini` | apex_2022 | Matches (`0x40`, 513 bytes, Mini layout, US keys only) since 2026-12-08 | — |
 | `0x1624` | Apex Pro Mini Wireless, receiver | `apex_pro_mini_wireless_dongle` | apex_2022 wireless | **Differs**: generic `21 FF`; GG `0x61` per-key frame | — |
 | `0x1626` | Apex Pro Mini Wireless, cable | `apex_pro_mini_wireless_keyboard` | apex_2022 wireless | **Differs**: generic `21 FF`; GG `0x21` per-key frame | — |
 | `0x1610` | Apex Pro (2019) | `apex_pro` | macho | Matches (`0x3A`) | RGB reported not working on Linux (issue #283) |
-| `0x1614` | Apex Pro TKL (2019) | `apex_pro_tkl` | macho | Matches (`0x3A`) | — |
+| `0x1614` | Apex Pro TKL (2019) | `apex_pro_tkl` | macho | Matches (`0x3A`) on Gen 1 firmware; a `90 00` firmware poll picks `0x4B` + `0x40` on Gen 3 firmware, which GG does not send (untested) | Tested upstream, not here (fw 4.8.1, Linux, 2026-12-02/03) |
 | `0x1612` | Apex 7 | `apex_7` | macho | **Differs**: generic `21 FF`; GG `0x3A` | On-board read, write and deploy **Tested** (Linux, 2026-10-20) |
 | `0x1618` | Apex 7 TKL | `apex_7_tkl` | macho | Matches (`0x3A`) | — |
 | `0x1652` | Apex 7 (2024) | `apex_7_2024` | macho | **Differs**: generic `21 FF`; GG `0x3A` | — |
 | `0x161C` | Apex 5 | `apex_5` | macho | Matches (`0x3A`) | — |
-| `0x1650` | Apex 5 (2024) | `apex_5_2024` | macho | **Differs**: generic `21 FF`; GG `0x3A` | — |
+| `0x1650` | Apex 5 (2024) | `apex_5_2024` | macho | Matches (`0x3A`) since 2026-12-08 | Frame shape from an upstream user report (issue #339) |
 | `0x1634` | Apex 9 TKL | `apex_9_tkl` | apex_2022 | Matches (`0x40`, 513 bytes) | — |
-| `0x1620` | Apex 9 Mini | `apex_9_mini` | apex_2022 | Matches (`0x40`, 513 bytes) | — |
+| `0x1620` | Apex 9 Mini | `apex_9_mini` | apex_2022 | Matches (`0x40`, 513 bytes, Mini layout since 2026-12-08, US keys only) | — |
 | `0x1622` | Apex 3 TKL | `apex_3_tkl` | none | Matches (`00 21 FF` + 8 zones, brightness `0x23`) | Issues #173, #257: RGB not applied; the bytes are not the cause |
-| `0x161A` | Apex 3 | `apex_3` | none | **Differs**: GG uses `0x0B` colours, `0x0A` brightness, `0x06` effect | — |
+| `0x161A` | Apex 3 | `apex_3` | none | Matches for colours (`0x0B`, 10 zones) and brightness (`0x0A`) since 2026-12-08; GG's effects (`0x06`) are not sent | — |
 | `0x1616` | Apex 150 | `apex-150` | none | **Differs**: GG uses `0x0B` colours, `0x05` brightness | — |
 | `0x0616` | Apex M750 | `apex-m750` | none | Matches (`custom_led_raw`, 513 bytes); solid colour only, though GG's file has the key-to-slot map | Enable sequence: GG's layout read and custom-effect frame, plus one byte GG does not send |
 

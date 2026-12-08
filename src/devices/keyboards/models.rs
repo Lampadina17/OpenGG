@@ -4,7 +4,7 @@
 //! The table shape comes from upstream (Ven0m0's `models.rs`, 2026-11); the rows are the ones OpenGG already had.
 
 use super::apex_m::m750::CONTROL_INTERFACE as APEX_M750_CONTROL_INTERFACE;
-use super::apex_pro::tkl_2023::{APEX_9_FRAME, GEN1_FRAME, GEN3_FRAME, WIRED_2023_FRAME, WIRELESS_FRAME};
+use super::apex_pro::tkl_2023::{APEX_9_FRAME, GEN1_FRAME, GEN3_FRAME, MINI_FRAME, WIRED_2023_FRAME, WIRELESS_FRAME};
 use crate::devices::hid_reports::CommandCode;
 use crate::devices::product_ids::*;
 
@@ -19,6 +19,7 @@ use crate::devices::product_ids::*;
 /// `ApexProTkl2023` for their `[EXPERIMENTAL]` direct lighting frame, which answers no codec either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyboardClass {
+    Apex3,
     Apex3Tkl,
     ApexProTkl2023,
     Apex7,
@@ -37,6 +38,41 @@ pub struct DirectFrame {
     pub init: bool,
 }
 
+/// [EXPERIMENTAL] Which direct frame a model sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectLighting {
+    Fixed(DirectFrame),
+    /// Picked by a `90 00` firmware poll, as OpenRGB's `SendInitialization` does: `gen3` when the board echoes
+    /// `90` and reports 1.19.7 or newer, `legacy` otherwise (an un-echoed answer is Gen 1 firmware whatever its
+    /// number) or when the poll fails.
+    ByFirmware {
+        legacy: DirectFrame,
+        gen3: DirectFrame,
+    },
+}
+
+impl DirectLighting {
+    #[must_use]
+    pub fn frame(self, gen3_firmware: bool) -> DirectFrame {
+        match self {
+            Self::Fixed(frame) => frame,
+            Self::ByFirmware { legacy, gen3 } => {
+                if gen3_firmware {
+                    gen3
+                } else {
+                    legacy
+                }
+            }
+        }
+    }
+
+    /// The firmware poll goes out before the first direct frame, to choose between the two frames.
+    #[must_use]
+    pub fn probes_firmware(self) -> bool {
+        matches!(self, Self::ByFirmware { .. })
+    }
+}
+
 /// One keyboard product ID.
 #[derive(Debug, Clone, Copy)]
 pub struct KeyboardModel {
@@ -44,7 +80,7 @@ pub struct KeyboardModel {
     /// The driver class discovery builds for this keyboard (see [`KeyboardClass`]).
     pub class: KeyboardClass,
     /// The direct-mode lighting frame, or `None` where the keyboard uses the older zone commands.
-    pub direct: Option<DirectFrame>,
+    pub direct: Option<DirectLighting>,
     /// Discovery opens this keyboard through raw hidraw feature reports when hidapi fails to open it: the wireless
     /// Apex Pro TKL models. `[EXPERIMENTAL]`.
     pub can_open_through_raw_hidraw: bool,
@@ -54,9 +90,13 @@ pub struct KeyboardModel {
     /// The interface discovery picks when the keyboard shows no vendor-defined usage page: 1 on most boards, 3 on
     /// the Apex Pro TKL 2023 Wireless (`0x1630`, `0x1632`), from the older per-model table, `[EXPERIMENTAL]`.
     pub fallback_control_interface: i32,
+    /// The direct frame's key table holds only US keys and the layout query (`F2`, a 645-byte command) does not fit
+    /// these 513-byte boards, so opening one warns that ISO, UK and JP keys may stay dark. The Mini boards, from
+    /// GG's specs, `[EXPERIMENTAL]`.
+    pub us_key_table_without_layout_query: bool,
 }
 
-const fn model(product_id: u16, class: KeyboardClass, direct: Option<DirectFrame>) -> KeyboardModel {
+const fn model(product_id: u16, class: KeyboardClass, direct: Option<DirectLighting>) -> KeyboardModel {
     KeyboardModel {
         product_id,
         class,
@@ -64,6 +104,7 @@ const fn model(product_id: u16, class: KeyboardClass, direct: Option<DirectFrame
         can_open_through_raw_hidraw: false,
         only_control_interface: None,
         fallback_control_interface: 1,
+        us_key_table_without_layout_query: false,
     }
 }
 
@@ -82,24 +123,38 @@ impl KeyboardModel {
         self.fallback_control_interface = interface;
         self
     }
+
+    const fn us_key_table_without_layout_query(mut self) -> Self {
+        self.us_key_table_without_layout_query = true;
+        self
+    }
 }
 
 use KeyboardClass as C;
 
-const GEN1: Option<DirectFrame> = Some(GEN1_FRAME);
-const GEN3: Option<DirectFrame> = Some(GEN3_FRAME);
-const WIRELESS: Option<DirectFrame> = Some(WIRELESS_FRAME);
-const WIRED_2023: Option<DirectFrame> = Some(WIRED_2023_FRAME);
-const APEX_9: Option<DirectFrame> = Some(APEX_9_FRAME);
+const GEN1: Option<DirectLighting> = Some(DirectLighting::Fixed(GEN1_FRAME));
+const GEN3: Option<DirectLighting> = Some(DirectLighting::Fixed(GEN3_FRAME));
+const WIRELESS: Option<DirectLighting> = Some(DirectLighting::Fixed(WIRELESS_FRAME));
+const WIRED_2023: Option<DirectLighting> = Some(DirectLighting::Fixed(WIRED_2023_FRAME));
+const MINI: Option<DirectLighting> = Some(DirectLighting::Fixed(MINI_FRAME));
+const GEN1_OR_GEN3: Option<DirectLighting> = Some(DirectLighting::ByFirmware {
+    legacy: GEN1_FRAME,
+    gen3: GEN3_FRAME,
+});
+/// No firmware poll on the Apex 9 TKL: upstream's Gen 3 branch would send the 643-byte `0x4B` init to a board whose
+/// direct report is 513 bytes, a size nobody has checked; the board keeps the frame it had.
+const APEX_9: Option<DirectLighting> = Some(DirectLighting::Fixed(APEX_9_FRAME));
 
 /// Every keyboard product ID with a class or rule of its own.
 pub const KEYBOARD_MODELS: &[KeyboardModel] = &[
     model(APEX_PRO, C::ApexProTkl2023, GEN1),
     model(APEX_7, C::Apex7, None),
-    model(APEX_PRO_TKL, C::ApexProTkl2023, GEN1),
+    model(APEX_PRO_TKL, C::ApexProTkl2023, GEN1_OR_GEN3),
     model(APEX_7_TKL, C::ApexProTkl2023, GEN1),
     model(APEX_5, C::ApexProTkl2023, GEN1),
-    model(APEX_9_MINI, C::ApexProTkl2023, APEX_9),
+    model(APEX_3, C::Apex3, None),
+    model(APEX_PRO_MINI, C::ApexProTkl2023, MINI).us_key_table_without_layout_query(),
+    model(APEX_9_MINI, C::ApexProTkl2023, MINI).us_key_table_without_layout_query(),
     model(APEX_3_TKL, C::Apex3Tkl, None),
     model(APEX_PRO_TKL_2023, C::ApexProTkl2023, WIRED_2023),
     model(APEX_PRO_TKL_2023_WIRELESS_2, C::ApexProTkl2023, WIRELESS)
@@ -113,6 +168,10 @@ pub const KEYBOARD_MODELS: &[KeyboardModel] = &[
     model(APEX_PRO_TKL_2024, C::ApexProTkl2023, GEN3),
     model(APEX_PRO_TKL_WIRELESS_2024_DONGLE, C::ApexProTkl2023, WIRELESS).raw_hidraw(),
     model(APEX_PRO_TKL_WIRELESS_2024, C::ApexProTkl2023, WIRELESS).raw_hidraw(),
+    model(APEX_PRO_MINI_2024, C::ApexProTkl2023, MINI).us_key_table_without_layout_query(),
+    model(APEX_PRO_TKL_2024_CYBER, C::ApexProTkl2023, GEN3),
+    model(APEX_PRO_TKL_2024_STEEL, C::ApexProTkl2023, GEN3),
+    model(APEX_5_2024, C::ApexProTkl2023, GEN1),
     model(APEX_M750, C::ApexM750, None).only_control_interface(APEX_M750_CONTROL_INTERFACE),
 ];
 
@@ -147,20 +206,25 @@ mod tests {
         }
     }
 
-    /// The table replaced per-PID `match`es (2026-12-08); every keyboard sends exactly the frame it sent before.
+    /// Every model's frame: with a legacy (or no) firmware answer, and with a Gen 3 one where the model polls.
     #[test]
-    fn each_model_sends_the_frame_it_sent_before_the_table() {
+    fn each_model_sends_its_frame() {
         use CommandCode::{Apex2023Direct as D40, Apex2023DirectWireless as D61, ApexGen1Direct as D3A};
         /// Packet id, report length, key count, init.
         type Frame = Option<(CommandCode, usize, usize, bool)>;
         let expected: &[(u16, Frame)] = &[
             (APEX_PRO, Some((D3A, 643, 112, false))),
             (APEX_PRO_TKL, Some((D3A, 643, 112, false))),
+            (APEX_5_2024, Some((D3A, 643, 112, false))),
+            (APEX_PRO_MINI, Some((D40, 513, 61, false))),
+            (APEX_PRO_MINI_2024, Some((D40, 513, 61, false))),
+            (APEX_PRO_TKL_2024_CYBER, Some((D40, 643, 112, true))),
+            (APEX_PRO_TKL_2024_STEEL, Some((D40, 643, 112, true))),
             (APEX_7_TKL, Some((D3A, 643, 112, false))),
             (APEX_5, Some((D3A, 643, 112, false))),
             (APEX_PRO_2024, Some((D3A, 643, 112, false))),
             (APEX_9_TKL, Some((D40, 513, 112, false))),
-            (APEX_9_MINI, Some((D40, 513, 112, false))),
+            (APEX_9_MINI, Some((D40, 513, 61, false))),
             (APEX_PRO_TKL_2023, Some((D40, 645, 84, false))),
             (APEX_PRO_TKL_2024, Some((D40, 643, 112, true))),
             (APEX_PRO_TKL_2023_WIRELESS, Some((D61, 643, 112, true))),
@@ -170,18 +234,39 @@ mod tests {
             (APEX_7, None),
             (APEX_3_TKL, None),
             (APEX_M750, None),
+            (APEX_3, None),
             (APEX_150, None),
         ];
-        for &(pid, frame) in expected {
-            let got = keyboard_model(pid)
+        let frame_of = |pid: u16, gen3: bool| {
+            keyboard_model(pid)
                 .and_then(|m| m.direct)
-                .map(|f| (f.packet_id, f.length, f.keys.len(), f.init));
-            assert_eq!(got, frame, "{pid:#06x}");
+                .map(|d| d.frame(gen3))
+                .map(|f| (f.packet_id, f.length, f.keys.len(), f.init))
+        };
+        for &(pid, frame) in expected {
+            assert_eq!(frame_of(pid, false), frame, "{pid:#06x}");
+        }
+        // Gen 3 firmware: the original Apex Pro TKL moves to the Gen 3 frame.
+        assert_eq!(frame_of(APEX_PRO_TKL, true), Some((D40, 643, 112, true)));
+        assert_eq!(frame_of(APEX_9_TKL, true), Some((D40, 513, 112, false)));
+        let polls: Vec<u16> = KEYBOARD_MODELS
+            .iter()
+            .filter(|m| m.direct.is_some_and(DirectLighting::probes_firmware))
+            .map(|m| m.product_id)
+            .collect();
+        assert_eq!(polls, [APEX_PRO_TKL]);
+    }
+
+    #[test]
+    fn only_the_mini_boards_warn_about_their_us_key_table() {
+        for m in KEYBOARD_MODELS {
+            let mini = [APEX_PRO_MINI, APEX_PRO_MINI_2024, APEX_9_MINI].contains(&m.product_id);
+            assert_eq!(m.us_key_table_without_layout_query, mini, "{:#06x}", m.product_id);
         }
     }
 
     #[test]
-    fn classes_are_the_ones_discovery_built_before_the_table() {
+    fn classes() {
         for pid in [
             APEX_PRO,
             APEX_PRO_TKL_2023,
@@ -196,10 +281,17 @@ mod tests {
             APEX_7_TKL,
             APEX_5,
             APEX_PRO_2024,
+            APEX_PRO_MINI,
+            APEX_PRO_MINI_2024,
+            APEX_PRO_TKL_2024_CYBER,
+            APEX_PRO_TKL_2024_STEEL,
+            APEX_5_2024,
         ] {
             assert_eq!(keyboard_class(pid), KeyboardClass::ApexProTkl2023, "{pid:#06x}");
         }
         assert_eq!(keyboard_class(APEX_3_TKL), KeyboardClass::Apex3Tkl);
+        assert_eq!(keyboard_class(APEX_3), KeyboardClass::Apex3);
+        assert_eq!(keyboard_class(APEX_7_2024), KeyboardClass::Generic);
         assert_eq!(keyboard_class(APEX_7), KeyboardClass::Apex7);
         assert_eq!(keyboard_class(APEX_M750), KeyboardClass::ApexM750);
         assert_eq!(keyboard_class(APEX_150), KeyboardClass::Generic);

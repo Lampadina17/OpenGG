@@ -54,7 +54,8 @@ const WIRED_2023_KEYS: &[u8] = &[
 const WIRED_2023_PACKET_LENGTH: usize = 645;
 
 /// OpenRGB's Gen 1 frame (`0x3A`, no init). Confirmed on the Apex Pro (2024) `0x1640`; [EXPERIMENTAL] on the
-/// original Apex Pro and, from a community fork's table, the Apex 5, Apex 7 TKL and Apex Pro TKL (original).
+/// original Apex Pro, the Apex 5 (2024), the Apex Pro TKL (original) before Gen 3 firmware (tested upstream) and,
+/// from a community fork's table, the Apex 5 and Apex 7 TKL.
 pub(crate) const GEN1_FRAME: DirectFrame = DirectFrame {
     packet_id: CommandCode::ApexGen1Direct,
     length: APEX_2023_PACKET_LENGTH,
@@ -79,6 +80,25 @@ pub(crate) const APEX_9_FRAME: DirectFrame = DirectFrame {
     packet_id: CommandCode::Apex2023Direct,
     length: APEX_9_PACKET_LENGTH,
     keys: TKL_KEYS,
+    init: false,
+};
+/// [EXPERIMENTAL] The Mini prism-sync layout, US keys (GG specs `apex_pro_mini`, `apex_pro_mini_2024`, `apex_9_mini`,
+/// `base_apex_2022_mini_layout_lighting`, 2026-11-11, via upstream).
+pub(crate) const MINI_LIGHTING_KEYS: [u8; 61] = [
+    0x29, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x2A, 0x2B, 0x14, 0x1A, 0x08, 0x15,
+    0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x2F, 0x30, 0x31, 0x39, 0x04, 0x16, 0x07, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F,
+    0x33, 0x34, 0x28, 0xE1, 0x1D, 0x1B, 0x06, 0x19, 0x05, 0x11, 0x10, 0x36, 0x37, 0x38, 0xE5, 0xE0, 0xE3, 0xE2, 0x2C,
+    0xE6, 0xE7, 0xF0, 0xE4,
+];
+
+/// [EXPERIMENTAL] Apex Pro Mini (`0x161E`), Apex Pro Mini (2024) (`0x1648`) and Apex 9 Mini (`0x1620`): the `0x40`
+/// frame in the board's 513-byte feature report with the Mini layout, no `0x4B` init (GG specs, via upstream).
+/// US layout only: ISO, UK and JP boards would light a nonexistent `0x31` and leave `0x32` / `0x64` dark. Untested
+/// on hardware.
+pub(crate) const MINI_FRAME: DirectFrame = DirectFrame {
+    packet_id: CommandCode::Apex2023Direct,
+    length: APEX_9_PACKET_LENGTH,
+    keys: &MINI_LIGHTING_KEYS,
     init: false,
 };
 /// [EXPERIMENTAL] Wired Apex Pro TKL 2023 (`0x1628`): GG's key table and frame size, and no `0x4B` init, which the
@@ -131,6 +151,57 @@ pub fn profile_slot(usage: u8) -> Option<usize> {
     WIRED_2023_PROFILE_SLOTS.iter().position(|&u| u == usage)
 }
 
+/// Whether a firmware version (`1.19.7`, `V1.19.7`, ...) is 1.19.7 or newer, OpenRGB's Gen 3 cut-off. Applies only
+/// to an [`FirmwareReply::Echoed`] answer: Gen 1 firmware numbers (`4.8.1`) are above the cut-off too.
+fn is_gen3_firmware(version: &str) -> bool {
+    let digits = version.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let mut parts = digits.split('.').map(|p| {
+        p.chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
+            .parse::<u32>()
+            .ok()
+    });
+    match (parts.next().flatten(), parts.next().flatten(), parts.next().flatten()) {
+        (Some(major), Some(minor), Some(patch)) => (major, minor, patch) >= (1, 19, 7),
+        _ => false,
+    }
+}
+
+/// A `90 00` firmware answer, told apart by its shape as OpenRGB's `GetVersion` does (from upstream).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FirmwareReply {
+    /// `[report ID] 90 <err> <ASCII>`: Gen 2+ firmware echoes the command (OpenRGB's `GetVersion`; no echo is
+    /// recorded on hardware in this repository).
+    Echoed(String),
+    /// NUL-padded ASCII with no echo: Gen 1 firmware, which takes the legacy frame whatever its number (Apex Pro
+    /// TKL `0x1614` answered `4.8.1` and took `0x3A`, upstream, Linux, 2026-12-02; Apex 7 `0x1612` `4.16.8`).
+    Bare(String),
+}
+
+impl FirmwareReply {
+    /// Whether the board runs Gen 3 firmware, which takes the Gen 3 direct frame.
+    fn is_gen3(&self) -> bool {
+        matches!(self, Self::Echoed(v) if is_gen3_firmware(v))
+    }
+}
+
+/// Parse a `90` answer. hidapi may or may not keep the report-ID byte, so the echoed command byte is taken at index
+/// 0 or 1 only (an unrelated report with a `90` further in is not an answer) and a bare one may start behind a `00`. GG treats a version starting with `@` (0x40) as an error
+/// answer.
+fn parse_firmware_reply(reply: &[u8]) -> Option<FirmwareReply> {
+    use crate::devices::keyboards::protocol::macho::profile::parse_firmware_version;
+    let bare = reply.strip_prefix(&[0x00]).unwrap_or(reply);
+    if bare.first().is_some_and(u8::is_ascii_digit) {
+        return parse_firmware_version(bare).map(FirmwareReply::Bare);
+    }
+    let echo = CommandCode::OnboardFirmwareVersion as u8;
+    let at = reply.iter().take(2).position(|&b| b == echo)?;
+    parse_firmware_version(reply.get(at + 2..)?)
+        .filter(|v| !v.starts_with('@'))
+        .map(FirmwareReply::Echoed)
+}
+
 /// Colour of `usage` in a per-key request (last entry wins), else its colour in `previous`, else black.
 fn per_key_color(key_colors: &[(u8, Color)], previous: &[(u8, Color)], usage: u8) -> Color {
     [key_colors, previous]
@@ -161,6 +232,9 @@ fn parse_last_frame(bytes: &[u8]) -> Vec<(u8, Color)> {
 pub struct ApexProTkl2023 {
     inner: GenericKeyboard,
     initialized_new_protocol: bool,
+    /// Firmware poll result for the models whose frame depends on it: `None` until polled, then whether the
+    /// firmware is Gen 3 (1.19.7 or newer, echoed answer).
+    gen3_firmware: Option<bool>,
     /// Software brightness (0-100) applied to every direct frame; see `set_direct_brightness`.
     brightness: u8,
 }
@@ -171,9 +245,17 @@ impl ApexProTkl2023 {
 
     /// Create from a generic keyboard.
     pub fn new(keyboard: GenericKeyboard) -> Self {
+        if keyboard_model(keyboard.info().product_id).is_some_and(|m| m.us_key_table_without_layout_query) {
+            tracing::warn!(
+                "{} direct lighting supports US layouts only; layout detection is unavailable. \
+                 ISO/UK/JP layouts may leave keys unlit or address nonexistent keys",
+                keyboard.info().name
+            );
+        }
         Self {
             inner: keyboard,
             initialized_new_protocol: false,
+            gen3_firmware: None,
             brightness: 100,
         }
     }
@@ -181,11 +263,7 @@ impl ApexProTkl2023 {
     /// Create for wireless model without a hidapi device handle.
     /// Uses raw hidraw feature reports only.
     pub fn new_wireless_raw(info: DeviceInfo) -> Self {
-        Self {
-            inner: GenericKeyboard::new_without_device(info),
-            initialized_new_protocol: false,
-            brightness: 100,
-        }
+        Self::new(GenericKeyboard::new_without_device(info))
     }
 
     /// Whether this device uses the new 2023 per-key direct protocol.
@@ -196,7 +274,40 @@ impl ApexProTkl2023 {
     /// The direct frame of this model's [`KeyboardModel`](crate::devices::keyboards::models::KeyboardModel) row, or
     /// `None` when the model has no direct frame.
     fn model_frame(&self) -> Option<DirectFrame> {
-        keyboard_model(self.inner.info().product_id)?.direct
+        let lighting = keyboard_model(self.inner.info().product_id)?.direct?;
+        Some(lighting.frame(self.gen3_firmware == Some(true)))
+    }
+
+    /// [EXPERIMENTAL] Poll the firmware once on the models whose frame depends on it (`90 00`, confirmed answered on
+    /// the Apex 7 `0x1612` and, upstream, the Apex Pro TKL `0x1614`); a failed or unparsable poll keeps the legacy
+    /// frame, as OpenRGB does.
+    fn probe_firmware(&mut self) {
+        let polls = keyboard_model(self.inner.info().product_id)
+            .and_then(|m| m.direct)
+            .is_some_and(|d| d.probes_firmware());
+        if self.gen3_firmware.is_some() || !polls {
+            return;
+        }
+        let reply = self.poll_firmware_reply();
+        let gen3 = reply.as_ref().is_some_and(FirmwareReply::is_gen3);
+        tracing::info!("firmware {reply:?}: Gen 3 protocol {gen3}");
+        self.gen3_firmware = Some(gen3);
+    }
+
+    fn poll_firmware_reply(&self) -> Option<FirmwareReply> {
+        use crate::devices::hid_reports::OnboardFirmwareVersionCommand;
+        let mut buf = [0u8; KEYBOARD_REPORT_SIZE];
+        let poll = HidReportBuilder::new(HidDeviceType::Keyboard)
+            .build_report(OnboardFirmwareVersionCommand::KEYBOARD, &mut buf)
+            .and_then(|size| self.inner.write_profile_packet(&buf[..size]))
+            .and_then(|()| self.inner.read_profile_input_packet(KEYBOARD_REPORT_SIZE, 200));
+        match poll {
+            Ok(reply) => reply.as_deref().and_then(parse_firmware_reply),
+            Err(e) => {
+                tracing::warn!("firmware poll failed: {e}");
+                None
+            }
+        }
     }
 
     /// The frame to build. Models without a direct frame never send one (every sender checks `uses_new_protocol`);
@@ -229,6 +340,7 @@ impl ApexProTkl2023 {
 
     /// Send the 0x4B initialization feature report required by new protocol.
     fn ensure_new_protocol_init(&mut self) -> Result<()> {
+        self.probe_firmware();
         if self.initialized_new_protocol || !self.needs_init() {
             return Ok(());
         }
@@ -902,23 +1014,23 @@ mod tests {
     }
 
     #[test]
-    fn apex_9_pair_uses_the_0x40_frame_in_513_bytes_without_init() {
-        for pid in [product_ids::APEX_9_TKL, product_ids::APEX_9_MINI] {
-            let keyboard = keyboard_for(pid);
-            assert_eq!(
-                keyboard.direct_packet_id(),
-                Some(CommandCode::Apex2023Direct),
-                "{pid:#06x}"
-            );
-            assert_eq!(keyboard.direct_packet_length(), 513, "{pid:#06x}");
-            assert!(!keyboard.needs_init(), "{pid:#06x}");
-            assert_eq!(keyboard.direct_keys().len(), 112);
+    fn apex_9_tkl_uses_the_0x40_frame_in_513_bytes_without_init_before_gen3_firmware() {
+        // The Apex 9 Mini takes the Mini layout instead (`mini_boards_take_the_mini_layout`).
+        let pid = product_ids::APEX_9_TKL;
+        let keyboard = keyboard_for(pid);
+        assert_eq!(
+            keyboard.direct_packet_id(),
+            Some(CommandCode::Apex2023Direct),
+            "{pid:#06x}"
+        );
+        assert_eq!(keyboard.direct_packet_length(), 513, "{pid:#06x}");
+        assert!(!keyboard.needs_init(), "{pid:#06x}");
+        assert_eq!(keyboard.direct_keys().len(), 112);
 
-            let frame = keyboard.frame_for(&keyboard.direct_entries(|_| Color::RED)).unwrap();
-            assert_eq!(frame.len(), 513);
-            assert_eq!(&frame[..7], &[0x00, 0x40, 0x70, 0x04, 0xFF, 0x00, 0x00]);
-            assert!(frame[3 + 112 * 4..].iter().all(|&b| b == 0));
-        }
+        let frame = keyboard.frame_for(&keyboard.direct_entries(|_| Color::RED)).unwrap();
+        assert_eq!(frame.len(), 513);
+        assert_eq!(&frame[..7], &[0x00, 0x40, 0x70, 0x04, 0xFF, 0x00, 0x00]);
+        assert!(frame[3 + 112 * 4..].iter().all(|&b| b == 0));
         assert!((513 - 3) / 4 >= TKL_KEYS.len());
     }
 
@@ -977,5 +1089,47 @@ mod tests {
         assert_eq!(builder.build_report(ScreenCommitCommand, &mut out).unwrap(), 65);
         assert_eq!(out[..2], [0, 0x69]);
         assert!(out[2..].iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn gen3_firmware_cut_off_is_1_19_7() {
+        assert!(is_gen3_firmware("1.19.7"));
+        assert!(is_gen3_firmware("V1.20.0"));
+        assert!(!is_gen3_firmware("1.19.6"));
+        assert!(!is_gen3_firmware("garbage"));
+    }
+
+    #[test]
+    fn firmware_answers_are_told_apart_by_their_shape() {
+        // Gen 1 (0x1614, upstream): bare NUL-padded ASCII, legacy frame even though 4.8.1 > 1.19.7.
+        let bare = parse_firmware_reply(b"4.8.1\0\0\0").expect("bare");
+        assert_eq!(bare, FirmwareReply::Bare("4.8.1".into()));
+        assert!(!bare.is_gen3());
+        assert_eq!(parse_firmware_reply(b"\x004.8.1\0"), Some(bare));
+        // Gen 2+ (0x1628): echoed, with or without the report ID.
+        for reply in [&b"\x90\x001.19.7\0"[..], &b"\x00\x90\x001.19.7\0"[..]] {
+            let echoed = parse_firmware_reply(reply).expect("echoed");
+            assert_eq!(echoed, FirmwareReply::Echoed("1.19.7".into()));
+            assert!(echoed.is_gen3());
+        }
+        assert_eq!(parse_firmware_reply(b"\x90\x00@err"), None);
+        assert_eq!(parse_firmware_reply(&[0xFF; 8]), None);
+        // A 0x90 further in is not an echo.
+        assert_eq!(parse_firmware_reply(b"\x01\x02\x90\x001.19.7\0"), None);
+    }
+
+    #[test]
+    fn mini_boards_take_the_mini_layout() {
+        for pid in [
+            product_ids::APEX_PRO_MINI,
+            product_ids::APEX_PRO_MINI_2024,
+            product_ids::APEX_9_MINI,
+        ] {
+            let keyboard = keyboard_for(pid);
+            assert_eq!(keyboard.direct_keys(), MINI_LIGHTING_KEYS, "{pid:#06x}");
+            assert_eq!(keyboard.direct_packet_length(), 513, "{pid:#06x}");
+            assert!(!keyboard.needs_init(), "{pid:#06x}");
+            assert!(3 + MINI_LIGHTING_KEYS.len() * 4 <= 513);
+        }
     }
 }

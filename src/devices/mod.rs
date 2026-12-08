@@ -406,6 +406,9 @@ pub mod product_ids {
     pub const APEX_PRO_MINI_2024: u16 = 0x1648;
     pub const APEX_5_2024: u16 = 0x1650;
     pub const APEX_7_2024: u16 = 0x1652;
+    // [EXPERIMENTAL] From GG's specs (`apex_pro_tkl_2024_cyber`, `apex_pro_tkl_2024_steel`), via upstream.
+    pub const APEX_PRO_TKL_2024_CYBER: u16 = 0x1660;
+    pub const APEX_PRO_TKL_2024_STEEL: u16 = 0x1662;
     // Apex M750 (issue #276, lsusb name). [EXPERIMENTAL] solid-colour protocol from a community fork, see
     // keyboards::apex_m::m750.
     pub const APEX_M750: u16 = 0x0616;
@@ -521,6 +524,8 @@ pub fn device_type_from_product_id(product_id: u16) -> DeviceType {
         | APEX_PRO_MINI_2024
         | APEX_5_2024
         | APEX_7_2024
+        | APEX_PRO_TKL_2024_CYBER
+        | APEX_PRO_TKL_2024_STEEL
         | APEX_M750 => DeviceType::Keyboard,
 
         // Headsets
@@ -618,6 +623,8 @@ pub fn device_name_from_product_id(product_id: u16) -> &'static str {
         APEX_PRO_MINI_2024 => "Apex Pro Mini (2024)",
         APEX_5_2024 => "Apex 5 (2024)",
         APEX_7_2024 => "Apex 7 (2024)",
+        APEX_PRO_TKL_2024_CYBER => "Apex Pro TKL (2024) Cyber",
+        APEX_PRO_TKL_2024_STEEL => "Apex Pro TKL (2024) Steel",
         APEX_M750 => "Apex M750",
         ARCTIS_PRO => "Arctis Pro",
         ARCTIS_PRO_WIRELESS => "Arctis Pro Wireless",

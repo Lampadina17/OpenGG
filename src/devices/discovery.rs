@@ -485,6 +485,9 @@ impl DeviceManager {
         // do beyond lighting - the on-board profile path is answered by the class, so the class a product
         // ID is built as is one decision, taken by [`keyboard_class`].
         match keyboard_class(info.product_id) {
+            KeyboardClass::Apex3 => Ok(Box::new(super::keyboards::apex_3::standard::Apex3::new(
+                generic_keyboard,
+            ))),
             KeyboardClass::Apex3Tkl => Ok(Box::new(Apex3Tkl::new(generic_keyboard))),
             KeyboardClass::ApexProTkl2023 => Ok(Box::new(ApexProTkl2023::new(generic_keyboard))),
             KeyboardClass::Apex7 => Ok(Box::new(super::keyboards::apex_7::Apex7::new(generic_keyboard))),

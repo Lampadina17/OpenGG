@@ -159,6 +159,10 @@ pub enum CommandCode {
     /// [`CommandCode::RgbControl`] and [`CommandCode::Apex2023DirectWireless`]. From a community
     /// rivalcfg-derived fork, untested on hardware.
     MouseColor = 0xF3,
+    /// [EXPERIMENTAL] Apex 3 (`0x161A`) lighting, see [`Apex3Command`]. A tag, never a wire byte: the frames use
+    /// `0x0B` (colours) and `0x0A` (brightness). From GG's decrypted device spec, via upstream; never sent on
+    /// hardware.
+    Apex3Lighting = 0xF5,
     /// [EXPERIMENTAL] Live key-binding write of the legacy Apex family (0x63), a feature report:
     /// `00 63 <layer> <count> [hid fn k0 k1 k2 k3] x count`.
     ///
@@ -256,6 +260,7 @@ impl fmt::Display for CommandCode {
             CommandCode::MouseBattery => write!(f, "MOUSE_BATTERY_EXPERIMENTAL"),
             CommandCode::MouseDpi => write!(f, "MOUSE_DPI_EXPERIMENTAL"),
             CommandCode::MouseColor => write!(f, "MOUSE_COLOR_EXPERIMENTAL"),
+            CommandCode::Apex3Lighting => write!(f, "APEX_3_LIGHTING_EXPERIMENTAL"),
             CommandCode::LiveMappingsWrite => write!(f, "LIVE_MAPPINGS_WRITE_EXPERIMENTAL"),
             CommandCode::LiveMappingsRead => write!(f, "LIVE_MAPPINGS_READ_EXPERIMENTAL"),
             CommandCode::LiveMappingsWrite2022 => write!(f, "LIVE_MAPPINGS_WRITE_2022_EXPERIMENTAL"),
@@ -606,6 +611,63 @@ impl HidCommand for Apex8ZoneBrightnessCommand {
 
     fn description(&self) -> String {
         format!("Set 8-zone brightness to level {}", self.level)
+    }
+}
+
+/// [EXPERIMENTAL] Report-ID byte plus the 32 data bytes of an Apex 3 (`0x161A`) output report (GG `chunk HIDIO 33`).
+pub const APEX_3_REPORT_SIZE: usize = 33;
+
+/// [EXPERIMENTAL] Apex 3 (`0x161A`) lighting, 33-byte output reports, from GG's decrypted device spec (`apex_3`,
+/// 2026-10-25, via upstream), never sent on hardware. The spec's `save_to_flash` (`00 09 00`) is never sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Apex3Command {
+    /// `00 0B 00 <R G B> x10` (GG `set_led_colors`): all ten zones.
+    Colors([Color; 10]),
+    /// `00 0A 00 <0..=100>` (GG `global_brightness`).
+    Brightness(u8),
+}
+
+impl HidCommand for Apex3Command {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::Apex3Lighting
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, APEX_3_REPORT_SIZE)?;
+        let report = &mut buffer[..APEX_3_REPORT_SIZE];
+        report.fill(0);
+        match self {
+            Self::Colors(colors) => {
+                report[1] = 0x0B;
+                for (slot, color) in report[3..].as_chunks_mut::<3>().0.iter_mut().zip(colors) {
+                    *slot = [color.r, color.g, color.b];
+                }
+            }
+            Self::Brightness(level) => {
+                report[1] = 0x0A;
+                report[3] = *level;
+            }
+        }
+        Ok(APEX_3_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if let Self::Brightness(level) = self
+            && *level > 100
+        {
+            return Err(Error::InvalidConfig(format!(
+                "Apex 3 brightness {level} out of range 0-100"
+            )));
+        }
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        match self {
+            Self::Colors(_) => "Apex 3 ten-zone colours".to_string(),
+            Self::Brightness(level) => format!("Apex 3 brightness {level}"),
+        }
     }
 }
 
@@ -4929,5 +4991,34 @@ mod tests {
         for byte in 0x00..=0xFFu8 {
             assert_eq!(MappingFunction::from_byte(byte).wire_byte(), byte);
         }
+    }
+
+    // Vectors from GG's `apex_3` spec: `set_led_colors` and `global_brightness`, 33-byte output reports.
+    #[test]
+    fn apex_3_frames_follow_the_spec_layout() {
+        let build = |command: Apex3Command| {
+            let mut buffer = [0u8; APEX_3_REPORT_SIZE];
+            let size = HidReportBuilder::new(HidDeviceType::Keyboard)
+                .build_report(command, &mut buffer)
+                .expect("apex 3 frame");
+            buffer[..size].to_vec()
+        };
+        let mut colors = [Color::BLACK; 10];
+        colors[0] = Color::new(1, 2, 3);
+        colors[9] = Color::new(0xAA, 0xBB, 0xCC);
+        let frame = build(Apex3Command::Colors(colors));
+        assert_eq!(frame.len(), 33);
+        assert_eq!(&frame[..6], &[0x00, 0x0B, 0x00, 1, 2, 3]);
+        assert_eq!(&frame[30..], &[0xAA, 0xBB, 0xCC]);
+        let bright = build(Apex3Command::Brightness(100));
+        assert_eq!(&bright[..4], &[0x00, 0x0A, 0x00, 100]);
+        assert!(bright[4..].iter().all(|&b| b == 0));
+        let mut buffer = [0u8; APEX_3_REPORT_SIZE];
+        assert!(
+            Apex3Command::Brightness(101)
+                .serialize(&mut buffer, HidDeviceType::Keyboard)
+                .is_err()
+        );
+        assert_eq!(CommandCode::from_report_byte(0xF5), None, "a tag, never a wire byte");
     }
 }
