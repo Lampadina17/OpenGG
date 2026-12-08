@@ -174,6 +174,13 @@ pub(crate) enum Commands {
         device: Option<String>,
     },
 
+    /// Apex Pro TKL 2023 (0x1628) device queries and settings: firmware, layout, region, meta key, macro data
+    /// [EXPERIMENTAL]
+    Device {
+        #[command(subcommand)]
+        action: DeviceAction,
+    },
+
     /// Apex Pro TKL 2023 (0x1628) OLED: show an image, a test pattern, or hand it back [EXPERIMENTAL]
     Oled {
         #[command(subcommand)]
@@ -646,6 +653,47 @@ pub(crate) enum RgbAction {
     /// Apex Pro TKL 2023 (0x1628): leave direct-mode lighting so the board shows its stored lighting again (`00 41`
     /// from GG's device spec). [EXPERIMENTAL]: tested upstream (2026-11-10), not here; needs unsafe mode
     Release,
+}
+
+/// Apex Pro TKL 2023 (0x1628) device queries and settings, from GG's device spec via upstream. [EXPERIMENTAL]: the
+/// queries and the macro read were tested upstream (2026-11-11), not here; the meta key and the region write were
+/// never sent on hardware. The 0x1628 is off the whitelist, so all of these need unsafe mode.
+#[derive(Subcommand)]
+pub(crate) enum DeviceAction {
+    /// Print firmware version, physical layout and region (read only)
+    Info,
+
+    /// Assign the SteelSeries (meta) key to a key (`00 35 <hid>`; GG uses 0xF0). Needs --yes: whether it survives
+    /// a power cycle is unknown
+    MetaKey {
+        /// A key name or 0x<hid usage>
+        key: String,
+        /// Confirm the write
+        #[arg(long)]
+        yes: bool,
+        /// Print the frame instead of sending it; no keyboard is opened
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Write the region id to the keyboard (`00 75 <id>`). **Persistent**: it writes flash; nothing is written when
+    /// the keyboard already reports that id. Ids the spec names: 1 us, 3 uk, 4 germany, 6 france, 10 nordic,
+    /// 13 japan, 20 turkish
+    Region {
+        id: u8,
+        /// Confirm the flash write
+        #[arg(long)]
+        yes: bool,
+        /// Print the frame instead of sending it; no keyboard is opened
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Read the 9600 bytes of on-board macro data into a file (read only)
+    Macros {
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+    },
 }
 
 /// Apex Pro TKL 2023 (0x1628) 128x40 OLED, from GG's device spec via upstream. [EXPERIMENTAL]: tested upstream

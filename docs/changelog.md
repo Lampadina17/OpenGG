@@ -29,6 +29,11 @@ with the GitHub workflows, so new entries are written by hand.
 
 ### Added
 
+- `opengg device` for the Apex Pro TKL 2023 `0x1628`, from upstream, `[EXPERIMENTAL]`: `info` (firmware, layout,
+  region) and `macros --out FILE` read the board (tested upstream, not here); `meta-key KEY` and `region ID` (which
+  writes flash) were never sent on hardware and need `--yes`. All need unsafe mode (the `0x1628` is off the
+  whitelist).
+
 - Apex Pro TKL 2023 `0x1628` display commands from upstream, `[EXPERIMENTAL]` and untested here: `opengg oled show
   FILE` (128x40 PBM or raw 640 bytes), `oled test-pattern`, `oled reset`, and `opengg rgb release` to give the
   lighting back to the keyboard. All of these need unsafe mode (the `0x1628` is off the whitelist);

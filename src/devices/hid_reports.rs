@@ -180,6 +180,21 @@ pub enum CommandCode {
     /// [EXPERIMENTAL] OLED of the 2022-firmware boards (`00 1F 81 <640 bytes>` direct write, `00 1F 82` reset), see
     /// [`Apex2022DisplayCommand`]. Tested upstream on `0x1628` (2026-11-10).
     Apex2023Oled = 0x1F,
+    /// [EXPERIMENTAL] SteelSeries (meta) key assignment of the 2022-firmware boards (`00 35 <hid>`), see
+    /// [`MetaToggleCommand`]. From GG's device spec via upstream; never sent on hardware.
+    MetaToggle = 0x35,
+    /// [EXPERIMENTAL] Region write of the 2022-firmware boards (`00 75 <region>`), see [`RegionWriteCommand`].
+    /// **Writes flash.** From GG's device spec via upstream; never sent on hardware.
+    RegionWrite = 0x75,
+    /// [EXPERIMENTAL] On-board macro data read, see [`MacroReadCommand`]. A tag, never a wire byte: the wire opcode
+    /// is `0xB7`. Tested upstream on `0x1628` (fw 1.19.7, 2026-11-11), not here.
+    MacroRead = 0xFA,
+    /// [EXPERIMENTAL] Physical layout query, see [`DeviceQueryCommand::Layout`]. A tag, never a wire byte: the wire
+    /// opcode `0xF2` is the tag of [`CommandCode::MouseDpi`]. Tested upstream on `0x1628` (2026-11-11), not here.
+    DeviceLayout = 0xFB,
+    /// [EXPERIMENTAL] Region query, see [`DeviceQueryCommand::Region`]. A tag, never a wire byte: the wire opcode
+    /// `0xF5` is the tag of [`CommandCode::Apex3Lighting`]. Tested upstream on `0x1628` (2026-11-11), not here.
+    DeviceRegion = 0xFC,
     /// [EXPERIMENTAL] Live key-binding write of the legacy Apex family (0x63), a feature report:
     /// `00 63 <layer> <count> [hid fn k0 k1 k2 k3] x count`.
     ///
@@ -282,6 +297,11 @@ impl fmt::Display for CommandCode {
             CommandCode::Gen3ProfileRead => write!(f, "GEN3_PROFILE_READ_EXPERIMENTAL"),
             CommandCode::Apex2023DirectClear => write!(f, "APEX2023_DIRECT_CLEAR_EXPERIMENTAL"),
             CommandCode::Apex2023Oled => write!(f, "APEX2023_OLED_EXPERIMENTAL"),
+            CommandCode::MetaToggle => write!(f, "META_TOGGLE_EXPERIMENTAL"),
+            CommandCode::RegionWrite => write!(f, "REGION_WRITE_EXPERIMENTAL"),
+            CommandCode::MacroRead => write!(f, "MACRO_READ_EXPERIMENTAL"),
+            CommandCode::DeviceLayout => write!(f, "DEVICE_LAYOUT_EXPERIMENTAL"),
+            CommandCode::DeviceRegion => write!(f, "DEVICE_REGION_EXPERIMENTAL"),
             CommandCode::LiveMappingsWrite => write!(f, "LIVE_MAPPINGS_WRITE_EXPERIMENTAL"),
             CommandCode::LiveMappingsRead => write!(f, "LIVE_MAPPINGS_READ_EXPERIMENTAL"),
             CommandCode::LiveMappingsWrite2022 => write!(f, "LIVE_MAPPINGS_WRITE_2022_EXPERIMENTAL"),
@@ -314,6 +334,8 @@ impl CommandCode {
             0x31 => Some(CommandCode::Apex2024Thresholds),
             0x41 => Some(CommandCode::ApexProfileVolatile),
             0x1F => Some(CommandCode::Apex2023Oled),
+            0x35 => Some(CommandCode::MetaToggle),
+            0x75 => Some(CommandCode::RegionWrite),
             0x4B => Some(CommandCode::Apex2023Init),
             0x38 => Some(CommandCode::AnalogKeys),
             0x2D => Some(CommandCode::ActuationControl),
@@ -634,6 +656,215 @@ impl HidCommand for Apex8ZoneBrightnessCommand {
 
     fn description(&self) -> String {
         format!("Set 8-zone brightness to level {}", self.level)
+    }
+}
+
+/// [EXPERIMENTAL] Assign the SteelSeries (meta) key, an output report: `00 35 <hid>` (GG `meta_toggle_hid`; GG uses
+/// `0xF0`). From GG's decrypted device spec (`base_apex_2022_wired`), via upstream; never sent on hardware, and GG
+/// did not send it in upstream's `0x1628` capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MetaToggleCommand {
+    pub hid: u8,
+}
+
+impl HidCommand for MetaToggleCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::MetaToggle
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, KEYBOARD_REPORT_SIZE)?;
+        let report = &mut buffer[..KEYBOARD_REPORT_SIZE];
+        report.fill(0);
+        report[1..3].copy_from_slice(&[CommandCode::MetaToggle as u8, self.hid]);
+        Ok(KEYBOARD_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.hid == 0 {
+            return Err(Error::InvalidConfig(
+                "the meta key needs a non-zero HID usage".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        format!("[EXPERIMENTAL] Meta key {:#04x}", self.hid)
+    }
+}
+
+/// [EXPERIMENTAL] One chunk of the on-board macro data read (GG `read_macro_data`), a feature report:
+/// `00 B7 <offset u16 LE> <length u16 LE>`, both counted in 4-byte events, answered by a feature-report read whose
+/// data starts behind [`Self::REPLY_HEADER_LEN`] bytes. Read only. From GG's decrypted device spec
+/// (`base_apex_2022_wired`) via upstream; tested upstream on `0x1628` (fw 1.19.7, Windows, 2026-11-11), not here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MacroReadCommand {
+    pub offset_events: u16,
+    pub len_events: u16,
+}
+
+impl MacroReadCommand {
+    /// Bytes of macro data on the board (GG `macro-data-size`).
+    pub const DATA_LEN: usize = 9600;
+    /// Bytes per macro event.
+    pub const EVENT_LEN: usize = 4;
+    /// Events per chunk GG reads: 600 bytes (`macro-data-chunk-size`), so 16 chunks.
+    pub const CHUNK_EVENTS: u16 = 150;
+    /// Reply bytes in front of the data (GG's chunk specifier `(7 600 0)`); their meaning is not in the spec.
+    pub const REPLY_HEADER_LEN: usize = 7;
+    /// The opcode on the wire (the [`CommandCode`] is a tag).
+    pub const WIRE_BYTE: u8 = 0xB7;
+}
+
+impl HidCommand for MacroReadCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::MacroRead
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, PROFILE_CHUNK_REPORT_SIZE)?;
+        let report = &mut buffer[..PROFILE_CHUNK_REPORT_SIZE];
+        report.fill(0);
+        report[1] = Self::WIRE_BYTE;
+        report[2..4].copy_from_slice(&self.offset_events.to_le_bytes());
+        report[4..6].copy_from_slice(&self.len_events.to_le_bytes());
+        Ok(PROFILE_CHUNK_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        let max_events = (PROFILE_CHUNK_REPORT_SIZE - Self::REPLY_HEADER_LEN) / Self::EVENT_LEN;
+        let end = usize::from(self.offset_events) + usize::from(self.len_events);
+        if self.len_events == 0 || usize::from(self.len_events) > max_events || end * Self::EVENT_LEN > Self::DATA_LEN {
+            return Err(Error::InvalidConfig(format!(
+                "macro read of {} events at event {}: a reply carries 1-{max_events}, the data holds {}",
+                self.len_events,
+                self.offset_events,
+                Self::DATA_LEN / Self::EVENT_LEN
+            )));
+        }
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        format!(
+            "[EXPERIMENTAL] Macro data read: {} events at event {}",
+            self.len_events, self.offset_events
+        )
+    }
+}
+
+/// [EXPERIMENTAL] Layout or region query, an output report `00 F2` / `00 F5` (GG `read_layout` / `read_region`),
+/// answered on the input endpoint by `00 <F2|F5> <error 0|1> <id>`. From GG's decrypted device spec
+/// (`base_apex_2022_wired`) via upstream; GG sends both at startup on `0x1628`. Tested upstream on `0x1628` (fw
+/// 1.19.7, Windows, 2026-11-11), not here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceQueryCommand {
+    Layout,
+    Region,
+}
+
+impl DeviceQueryCommand {
+    /// Layout ids GG's init maps to a default region, with the spec's comment as name. The spec's `read_layout`
+    /// declares `(range 0x00 0x02)` yet the same file maps id 3 to Japan.
+    pub const LAYOUTS: [(u8, &'static str); 3] = [(0, "US"), (1, "European"), (3, "Japan")];
+
+    /// The opcode on the wire (the [`CommandCode`] is a tag).
+    pub fn wire_byte(self) -> u8 {
+        match self {
+            Self::Layout => 0xF2,
+            Self::Region => 0xF5,
+        }
+    }
+
+    /// `(error byte, id)` of this query's answer `[00] <F2|F5> <err> <id>`; hidapi may or may not keep the
+    /// report-ID byte. `None` when `reply` is not this answer.
+    pub fn parse_answer(self, reply: &[u8]) -> Option<(u8, u8)> {
+        let wire = self.wire_byte();
+        let at = match reply {
+            [0, command, ..] if *command == wire => 1,
+            [command, ..] if *command == wire => 0,
+            _ => return None,
+        };
+        Some((*reply.get(at + 1)?, *reply.get(at + 2)?))
+    }
+}
+
+impl HidCommand for DeviceQueryCommand {
+    fn command_code(&self) -> CommandCode {
+        match self {
+            Self::Layout => CommandCode::DeviceLayout,
+            Self::Region => CommandCode::DeviceRegion,
+        }
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        check_report_buffer(buffer, KEYBOARD_REPORT_SIZE)?;
+        let report = &mut buffer[..KEYBOARD_REPORT_SIZE];
+        report.fill(0);
+        report[1] = self.wire_byte();
+        Ok(KEYBOARD_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        format!("[EXPERIMENTAL] {self:?} query")
+    }
+}
+
+/// [EXPERIMENTAL] Region write, an output report `00 75 <region>` (GG `write_region_id`). **Writes flash**: GG
+/// sends it only when the region changes. From GG's decrypted device spec (`base_apex_2022_wired`) via upstream;
+/// never sent on hardware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegionWriteCommand {
+    pub region: u8,
+}
+
+impl RegionWriteCommand {
+    /// Region ids GG's region transform names. The spec's `read_region` declares `(range 0x00 0x02)`, which none
+    /// of these but 1 fits; the names are the ones the spec gives.
+    pub const REGIONS: [(u8, &'static str); 7] = [
+        (1, "us"),
+        (3, "uk"),
+        (4, "germany"),
+        (6, "france"),
+        (10, "nordic"),
+        (13, "japan"),
+        (20, "turkish"),
+    ];
+}
+
+impl HidCommand for RegionWriteCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::RegionWrite
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        self.validate()?;
+        check_report_buffer(buffer, KEYBOARD_REPORT_SIZE)?;
+        let report = &mut buffer[..KEYBOARD_REPORT_SIZE];
+        report.fill(0);
+        report[1..3].copy_from_slice(&[CommandCode::RegionWrite as u8, self.region]);
+        Ok(KEYBOARD_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if !Self::REGIONS.iter().any(|&(id, _)| id == self.region) {
+            return Err(Error::InvalidConfig(format!(
+                "region {} is not one GG's spec names (1, 3, 4, 6, 10, 13, 20)",
+                self.region
+            )));
+        }
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        format!("[EXPERIMENTAL] Region write {} (writes flash)", self.region)
     }
 }
 
@@ -5536,5 +5767,58 @@ mod tests {
         assert!(Apex2022DisplayCommand::OnboardImage(&picture).is_persistent());
         assert!(!Apex2022DisplayCommand::Oled(&picture).is_persistent());
         assert_eq!(CommandCode::from_report_byte(0xF7), None, "a tag, never a wire byte");
+    }
+
+    #[test]
+    fn device_commands_follow_the_spec_bytes() {
+        let builder = HidReportBuilder::new(HidDeviceType::Keyboard);
+        let mut buf = vec![0u8; PROFILE_CHUNK_REPORT_SIZE];
+        let size = builder.build_report(MetaToggleCommand { hid: 0xF0 }, &mut buf).unwrap();
+        assert_eq!((size, &buf[..3]), (KEYBOARD_REPORT_SIZE, &[0x00, 0x35, 0xF0][..]));
+        assert!(builder.build_report(MetaToggleCommand { hid: 0 }, &mut buf).is_err());
+
+        let size = builder
+            .build_report(RegionWriteCommand { region: 4 }, &mut buf)
+            .unwrap();
+        assert_eq!((size, &buf[..3]), (KEYBOARD_REPORT_SIZE, &[0x00, 0x75, 0x04][..]));
+        assert!(
+            builder
+                .build_report(RegionWriteCommand { region: 2 }, &mut buf)
+                .is_err()
+        );
+
+        for (query, wire) in [(DeviceQueryCommand::Layout, 0xF2), (DeviceQueryCommand::Region, 0xF5)] {
+            let size = builder.build_report(query, &mut buf).unwrap();
+            assert_eq!((size, &buf[..3]), (KEYBOARD_REPORT_SIZE, &[0x00, wire, 0x00][..]));
+            assert_eq!(query.parse_answer(&[0x00, wire, 0x00, 0x03]), Some((0, 3)));
+            assert_eq!(query.parse_answer(&[wire, 0x01, 0x07]), Some((1, 7)));
+            assert_eq!(query.parse_answer(&[0x00, 0x90, 0x00, 0x03]), None);
+        }
+
+        let command = MacroReadCommand {
+            offset_events: 300,
+            len_events: 150,
+        };
+        let size = builder.build_report(command, &mut buf).unwrap();
+        assert_eq!(size, PROFILE_CHUNK_REPORT_SIZE);
+        assert_eq!(&buf[..6], &[0x00, 0xB7, 0x2C, 0x01, 0x96, 0x00]);
+        assert!(
+            builder
+                .build_report(
+                    MacroReadCommand {
+                        offset_events: 2300,
+                        len_events: 150
+                    },
+                    &mut buf
+                )
+                .is_err()
+        );
+        for tag in [0xFA, 0xFB, 0xFC] {
+            assert_eq!(
+                CommandCode::from_report_byte(tag),
+                None,
+                "{tag:#04x} is a tag, never a wire byte"
+            );
+        }
     }
 }

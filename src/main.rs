@@ -237,6 +237,11 @@ async fn main() -> Result<()> {
             cmd_screen(action).await?;
         }
 
+        Commands::Device { action } => {
+            let manager = new_device_manager()?;
+            commands::cmd_device(&manager, action).await?;
+        }
+
         Commands::Oled { action } => {
             let manager = new_device_manager()?;
             commands::cmd_oled(&manager, action).await?;

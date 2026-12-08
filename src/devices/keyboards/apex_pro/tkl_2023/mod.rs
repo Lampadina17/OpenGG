@@ -9,6 +9,7 @@ use crate::devices::hid_reports::{
     GameSenseOledDisplayCommand, HallLayer, HidCommand, HidDeviceType, HidReportBuilder, KEYBOARD_REPORT_SIZE,
     PROFILE_CHUNK_REPORT_SIZE, RapidTapPair, ScreenBitmapCommand, ScreenCommitCommand,
 };
+use crate::devices::hid_reports::{DeviceQueryCommand, MacroReadCommand, MetaToggleCommand, RegionWriteCommand};
 use crate::devices::key_mapping::{KeyAddress, KeyId, KeyMapping};
 use crate::devices::keyboards::models::{DirectFrame, keyboard_model};
 use crate::devices::keyboards::{GenericKeyboard, Keyboard};
@@ -325,6 +326,17 @@ fn key_actuation_setting_in(
     merge_actuation(&base, layer, changes)
 }
 
+/// Refuse an untested write unless unsafe mode is on.
+fn require_unsafe_mode(what: &str) -> Result<()> {
+    if crate::devices::whitelist::unsafe_mode() {
+        Ok(())
+    } else {
+        Err(crate::Error::DeviceCommunication(format!(
+            "{what} was never sent on hardware: it needs unsafe mode [EXPERIMENTAL]"
+        )))
+    }
+}
+
 /// What a Gen3 on-board profile read collected: the firmware poll answer, the 3-byte header of every chunk reply
 /// (meaning unknown, recorded for the hardware check), and the reassembled profile blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -391,6 +403,65 @@ fn assemble_gen3_replies(replies: &[Vec<u8>]) -> Result<(Vec<Vec<u8>>, Vec<u8>)>
     }
     data.truncate(profile::PROFILE_LEN);
     Ok((headers, data))
+}
+
+/// The macro chunk requests of a full read, in order: 16 chunks of 150 events.
+pub fn macro_read_requests() -> Vec<MacroReadCommand> {
+    let chunks =
+        MacroReadCommand::DATA_LEN / (usize::from(MacroReadCommand::CHUNK_EVENTS) * MacroReadCommand::EVENT_LEN);
+    (0..chunks as u16)
+        .map(|i| MacroReadCommand {
+            offset_events: i * MacroReadCommand::CHUNK_EVENTS,
+            len_events: MacroReadCommand::CHUNK_EVENTS,
+        })
+        .collect()
+}
+
+/// The 9600 bytes of macro data behind the 7-byte header of each chunk reply.
+fn macro_data(replies: &[Vec<u8>]) -> Result<Vec<u8>> {
+    let head = MacroReadCommand::REPLY_HEADER_LEN;
+    let chunk = usize::from(MacroReadCommand::CHUNK_EVENTS) * MacroReadCommand::EVENT_LEN;
+    let mut data = Vec::with_capacity(MacroReadCommand::DATA_LEN);
+    for (i, reply) in replies.iter().enumerate() {
+        if reply.len() != PROFILE_CHUNK_REPORT_SIZE || reply[1] != MacroReadCommand::WIRE_BYTE {
+            return Err(crate::Error::DeviceCommunication(format!(
+                "macro chunk {i}: not a B7 answer ({} bytes, header {:02x?})",
+                reply.len(),
+                &reply[..reply.len().min(head)]
+            )));
+        }
+        data.extend_from_slice(&reply[head..head + chunk]);
+    }
+    if data.len() != MacroReadCommand::DATA_LEN {
+        return Err(crate::Error::DeviceCommunication(format!(
+            "macro read collected {} bytes, expected {}",
+            data.len(),
+            MacroReadCommand::DATA_LEN
+        )));
+    }
+    Ok(data)
+}
+
+/// The id in a layout or region answer, `None` when `reply` is not that answer, `Err` when its error byte is set.
+/// Treating a non-zero error byte as a failure is an assumption: the spec declares the byte's values as `0 1`
+/// without saying which is which.
+fn device_query_answer(reply: &[u8], query: DeviceQueryCommand) -> Option<Result<u8>> {
+    let (error, id) = query.parse_answer(reply)?;
+    Some(if error == 0 {
+        Ok(id)
+    } else {
+        Err(crate::Error::DeviceCommunication(format!(
+            "{query:?} query answered with error byte {error:#04x}"
+        )))
+    })
+}
+
+/// A command built into a report (report-ID byte first) of `len` bytes.
+fn command_report(command: impl HidCommand, len: usize) -> Result<Vec<u8>> {
+    let mut buf = vec![0u8; len];
+    let size = HidReportBuilder::new(HidDeviceType::Keyboard).build_report(command, &mut buf)?;
+    buf.truncate(size);
+    Ok(buf)
 }
 
 /// Whether a firmware version (`1.19.7`, `V1.19.7`, ...) is 1.19.7 or newer, OpenRGB's Gen 3 cut-off. Applies only
@@ -894,6 +965,97 @@ impl ApexProTkl2023 {
         self.send_report(&buf[..size], command.is_feature())
     }
 
+    /// `[EXPERIMENTAL]` The `90 00` firmware poll (GG `fw_version`); `Ok(None)` when the board does not answer.
+    /// Wired `0x1628` only.
+    pub fn poll_firmware_version(&self) -> Result<Option<String>> {
+        self.require_caps(
+            "the firmware poll",
+            |caps| caps.can_run_gen3_commands,
+            "only the 0x1628 was polled (upstream)",
+        )?;
+        Ok(self.poll_firmware_reply().map(|reply| reply.version().to_owned()))
+    }
+
+    /// `[EXPERIMENTAL]` Assign the SteelSeries (meta) key (`00 35 <hid>`). Wired `0x1628` only, never sent on
+    /// hardware, persistence unknown: needs unsafe mode.
+    pub fn meta_key(&mut self, hid: u8) -> Result<()> {
+        self.require_caps(
+            "the meta-key assignment",
+            |caps| caps.can_set_meta_key,
+            "not built for this board",
+        )?;
+        require_unsafe_mode("the meta-key assignment")?;
+        self.send_report(&command_report(MetaToggleCommand { hid }, KEYBOARD_REPORT_SIZE)?, false)
+    }
+
+    /// `[EXPERIMENTAL]` Physical layout id (`F2`). GG sends this at startup on this board.
+    pub fn device_layout(&mut self) -> Result<u8> {
+        self.query_device(DeviceQueryCommand::Layout)
+    }
+
+    /// `[EXPERIMENTAL]` Region id (`F5`). GG sends this at startup on this board.
+    pub fn device_region(&mut self) -> Result<u8> {
+        self.query_device(DeviceQueryCommand::Region)
+    }
+
+    /// `[EXPERIMENTAL]` **Writes flash**: set the region id (`00 75 <region>`). Wired `0x1628` only, never sent on
+    /// hardware: needs unsafe mode.
+    pub fn write_region(&mut self, region: u8) -> Result<()> {
+        self.require_caps(
+            "the region write",
+            |caps| caps.can_write_region,
+            "not built for this board",
+        )?;
+        require_unsafe_mode("the region write")?;
+        self.send_report(
+            &command_report(RegionWriteCommand { region }, KEYBOARD_REPORT_SIZE)?,
+            false,
+        )
+    }
+
+    /// `[EXPERIMENTAL]` The 9600 bytes of on-board macro data (16 `B7` chunk reads). Read only. Wired `0x1628`
+    /// only; tested upstream (2026-11-11), not here.
+    pub fn read_macro_data(&mut self) -> Result<Vec<u8>> {
+        self.require_caps(
+            "the macro data read",
+            |caps| caps.can_run_gen3_commands && caps.macro_data_size == MacroReadCommand::DATA_LEN,
+            "its feature report or macro data size is not the 0x1628's",
+        )?;
+        let gap = std::time::Duration::from_millis(crate::devices::hid_reports::Gen3ProfileReadCommand::COMMAND_GAP_MS);
+        let mut replies = Vec::new();
+        for request in macro_read_requests() {
+            std::thread::sleep(gap);
+            self.send_report(&command_report(request, PROFILE_CHUNK_REPORT_SIZE)?, true)?;
+            std::thread::sleep(gap);
+            replies.push(
+                self.inner
+                    .read_profile_feature_packet(0x00, PROFILE_CHUNK_REPORT_SIZE)?,
+            );
+        }
+        macro_data(&replies)
+    }
+
+    /// Send a layout or region query (output report) and take the first input report that carries its answer.
+    fn query_device(&mut self, query: DeviceQueryCommand) -> Result<u8> {
+        self.require_caps(
+            "the layout/region query",
+            |caps| caps.can_run_gen3_commands,
+            "only the 0x1628 was queried (upstream)",
+        )?;
+        self.send_report(&command_report(query, KEYBOARD_REPORT_SIZE)?, false)?;
+        for _ in 0..5 {
+            let Some(reply) = self.inner.read_profile_input_packet(KEYBOARD_REPORT_SIZE, 500)? else {
+                break;
+            };
+            if let Some(answer) = device_query_answer(&reply, query) {
+                return answer;
+            }
+        }
+        Err(crate::Error::DeviceCommunication(format!(
+            "no answer to the {query:?} query"
+        )))
+    }
+
     /// Read one on-board profile slot (0-4) with the spec's `83 01` chunk read. Read only: nothing here writes to
     /// the board; a `90 00` firmware poll goes first. `[EXPERIMENTAL]`: tested upstream on `0x1628` (fw 1.19.7,
     /// 2026-11-10), not here; never on the 2024 TKLs.
@@ -1246,6 +1408,10 @@ crate::impl_keyboard_with_delegation!(ApexProTkl2023, {
 
     fn send_display_command(&mut self, command: Apex2022DisplayCommand<'_>) -> Result<()> {
         self.send_display_command(command)
+    }
+
+    fn gen3_device(&mut self) -> Option<&mut ApexProTkl2023> {
+        Some(self)
     }
 });
 
@@ -1803,6 +1969,79 @@ mod tests {
                 let err = keyboard.send_display_command(command).unwrap_err();
                 assert!(err.to_string().contains("not supported"), "{pid:#06x}: {err}");
             }
+        }
+    }
+
+    #[test]
+    fn macro_read_covers_9600_bytes_in_16_chunks() {
+        let requests = macro_read_requests();
+        assert_eq!(requests.len(), 16);
+        assert_eq!(requests[15].offset_events, 2250);
+        let reply = |fill: u8| {
+            let mut r = vec![0u8; PROFILE_CHUNK_REPORT_SIZE];
+            r[1] = 0xB7;
+            r[7..607].fill(fill);
+            r
+        };
+        let replies: Vec<Vec<u8>> = (0..16).map(|i| reply(i as u8)).collect();
+        let data = macro_data(&replies).unwrap();
+        assert_eq!((data.len(), data[600], data[9599]), (9600, 1, 15));
+        assert!(macro_data(&replies[..15]).is_err());
+        let mut wrong = replies;
+        wrong[3][1] = 0x83;
+        assert!(macro_data(&wrong).unwrap_err().to_string().contains("macro chunk 3"));
+    }
+
+    #[test]
+    fn device_query_error_bytes_are_failures() {
+        assert_eq!(
+            device_query_answer(&[0, 0xF5, 0, 4], DeviceQueryCommand::Region)
+                .unwrap()
+                .unwrap(),
+            4
+        );
+        assert!(
+            device_query_answer(&[0, 0xF5, 1, 4], DeviceQueryCommand::Region)
+                .unwrap()
+                .is_err()
+        );
+        assert!(device_query_answer(&[0, 0xF2, 0, 4], DeviceQueryCommand::Region).is_none());
+    }
+
+    #[test]
+    fn device_commands_are_refused_before_io_off_the_0x1628() {
+        for pid in [product_ids::APEX_PRO_2024, product_ids::APEX_PRO_TKL_2024] {
+            let mut keyboard = keyboard_for(pid);
+            assert!(
+                keyboard
+                    .meta_key(0xF0)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("not supported")
+            );
+            assert!(
+                keyboard
+                    .write_region(1)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("not supported")
+            );
+            assert!(
+                keyboard
+                    .device_region()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("not supported")
+            );
+            assert!(
+                keyboard
+                    .read_macro_data()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("not supported")
+            );
+            let err = keyboard.poll_firmware_version().unwrap_err();
+            assert!(err.to_string().contains("not supported"), "{err}");
         }
     }
 }

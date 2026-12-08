@@ -303,6 +303,14 @@ pub trait Keyboard: Device {
         ))
     }
 
+    /// [EXPERIMENTAL] The wired Apex Pro TKL 2023 driver behind this keyboard, for its device queries and settings
+    /// (`opengg device`); `None` for every other keyboard, and for any keyboard off the whitelist outside unsafe
+    /// mode. A wrapper (`whitelist::Untested`) must never forward this call: the driver it returns skips the
+    /// wrapper's per-method refusals.
+    fn gen3_device(&mut self) -> Option<&mut apex_pro::tkl_2023::ApexProTkl2023> {
+        None
+    }
+
     /// Read-only Gen3 on-board profile read of one slot (0-4). The wired Apex Pro TKL 2023 (`0x1628`) and, untested,
     /// the 2024 TKLs; other keyboards return an error.
     fn read_gen3_profile(&mut self, _slot: u8) -> Result<apex_pro::tkl_2023::Gen3ProfileRead> {
