@@ -372,3 +372,13 @@ slot back with the read path and diffing the payload (`protocol::macho::profile:
    names it, `ssgg` implements nothing for it, and a read completes without the chain. Open too: what driver mode
    does on the device, and the full bytes of the closing frames - `69 00` (OLED off) and `41 00 00` (profile not
    volatile) are inferred from the engine's names.
+
+## Upstream note: macro records
+
+From upstream (Ven0m0's repository, `apex-7-gg-capture.md`, a static read of the Apex Pro TKL 2023 Gen 3 firmware,
+2026-11-14; **Inferred**, not checked here): the firmware steps over a `0x77` record by `2 + u16 at +2` events, and
+the engine's `convert_libsteel.go` reads that u16 as the event count (record length `8 + 4 * count`), so the u16
+called `id` on this page is probably the event count. The Apex 7 read supports it: ids 3 and 27 with records of 20
+and 116 bytes fit `8 + 4 * id`. The press `word` (`04 00`) is then the type and zero byte of the delay event that
+follows the key event. The engine also has mouse button (`00`), wheel (`01`), pan (`0c`) and consumer-page key
+events. See [the imported firmware notes](../upstream/firmware-notes.md).

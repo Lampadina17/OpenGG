@@ -32,6 +32,10 @@ with the GitHub workflows, so new entries are written by hand.
 
 ### Added
 
+- `docs/reconstructed/upstream/`: upstream's reverse-engineering notes (firmware notes, GG keyboard APIs, GG parity,
+  the longer `0x1628` capture notes, the engine's GameSense surface), imported unchanged with a note on how their
+  "Confirmed" reads here.
+
 - Mice from upstream, `[EXPERIMENTAL]`, tested upstream and not here: the Modern family gets DPI stages
   (`opengg mouse dpi 400 800 --active 2 --yes`), one LED zone (`color --zone`), `mouse info` (firmware, `--poll-rate`
   read-back) and the setting echo; the Rival 600 (`0x1724`, `0x172E`) gets DPI presets (`dpi --preset`), polling rate,

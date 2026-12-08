@@ -33,6 +33,17 @@ Earlier notes, written before the family pages and kept for the detail they hold
 | [Apex 7 captures](captures/apex-7.md) | Apex 7 wired (`0x1612`) GG wire protocol: read/write frames, payload layout, checksum | Frames confirmed 2026-10-20 |
 | [Apex Pro TKL 2023 captures](captures/apex-pro-tkl-2023.md) | Apex Pro TKL 2023 wired (`0x1628`): lighting, profile blob, slot map, Frida trace | 2026-10 |
 
+Imported from upstream (Ven0m0's repository) on 2026-12-08, unchanged, with a note on top: there "Confirmed" means
+tested on that repository's hardware, which here counts as experimental.
+
+| Page | Content |
+|------|---------|
+| [Firmware notes](upstream/firmware-notes.md) | Static read (Ghidra) of the Apex Pro TKL 2023 Gen 3 firmware: command handlers, macro records, what a live write does to the RAM profile |
+| [GG keyboard APIs](upstream/gg-keyboard-apis.md) | The keyboard APIs of GG's device specifications, read for the 2022 wired family |
+| [GG parity](upstream/gg-parity.md) | What GG does for the Apex Pro TKL 2023 and what upstream's CLI covers of it |
+| [Apex Pro TKL 2023 captures (upstream)](upstream/apex-pro-tkl-2023-gg-capture.md) | Upstream's longer `0x1628` capture notes: GG's frames, the 2026-11-10 capture, OLED, profile read and write |
+| [GG engine GameSense surface](upstream/gg-gamesense-engine.md) | Static read of `SteelSeriesEngine.exe` for its GameSense endpoints |
+
 Generated references. They, the decrypted specifications and the scripts stay **outside the repository**,
 in `REA/gg-125/`: the specifications are GG's own content, and one script finds the passphrase. Rebuild the
 references with the scripts in `REA/gg-125/tools/`:
