@@ -49,7 +49,8 @@ pub(crate) enum Commands {
         yes: bool,
     },
 
-    /// Control headsets (Arctis Nova 7 family). Not tested end to end, so no headset is on the whitelist: refused
+    /// Control headsets (Arctis Nova 4/5/7, Nova 3, Nova Pro, Arctis 7+). Not tested end to end, so no headset is on
+    /// the whitelist: refused outside unsafe mode
     Headset {
         #[command(subcommand)]
         action: HeadsetAction,
@@ -736,7 +737,7 @@ pub(crate) enum HeadsetAction {
     /// Show battery, connection, charging and ChatMix
     Status,
 
-    /// Set sidetone (0-100, mapped onto the headset's 4 steps)
+    /// Set sidetone (0-100, mapped onto the headset's own steps: 4 on a Nova 7, 11 on a Nova 5)
     Sidetone {
         /// Sidetone level
         level: u8,
@@ -748,7 +749,7 @@ pub(crate) enum HeadsetAction {
         minutes: u8,
     },
 
-    /// Set microphone volume (0-100, mapped onto the headset's 8 steps)
+    /// Set microphone volume (0-100, mapped onto the headset's own steps: 8 on a Nova 7, 16 on a Nova 5)
     MicVolume {
         /// Microphone volume
         level: u8,

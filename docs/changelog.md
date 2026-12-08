@@ -11,6 +11,9 @@ with the GitHub workflows, so new entries are written by hand.
 
 ### Fixed
 
+- Cleanup: the generic headset type no longer holds the guessed `06 xx` frames (battery, sidetone, mic, EQ,
+  auto-off); GG's specs show other frames for these settings. No headset could reach them (from upstream).
+
 - Keyboard reports sent through the generic path went out with a second report ID (`00 00 <cmd>`), so boards read
   every command as `00`; they now go out as built (from upstream). APPLY (`0x09`) is no longer sent by the generic
   keyboard, and the guessed `0x2D` actuation command is not sent to the Apex Pro Gen 3.
@@ -28,6 +31,11 @@ with the GitHub workflows, so new entries are written by hand.
   are stored but not applied (from upstream).
 
 ### Added
+
+- Headsets from upstream, `[EXPERIMENTAL]` and untested here: the Nova 5 / Nova 3 Wireless, Nova Pro (report ID 6,
+  `b7` battery on the wireless base), Arctis 7+ and Nova 4 families join the Nova 7 table, with 14 new product IDs and
+  per-model ranges (`Headset::capabilities`). No ChatMix on the Nova 5 `0x2232`. Like the Nova 7, they need unsafe
+  mode.
 
 - `opengg device` for the Apex Pro TKL 2023 `0x1628`, from upstream, `[EXPERIMENTAL]`: `info` (firmware, layout,
   region) and `macros --out FILE` read the board (tested upstream, not here); `meta-key KEY` and `region ID` (which

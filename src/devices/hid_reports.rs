@@ -144,6 +144,9 @@ pub enum CommandCode {
     /// [EXPERIMENTAL] Arctis Nova 7 family status query (0xB0, `00 b0`), answered by an input report that
     /// starts with `b0`, see [`HeadsetStatusQueryCommand`]. From community forks, untested on hardware.
     HeadsetStatus = 0xB0,
+    /// [EXPERIMENTAL] Nova Pro Wireless battery query (`06 b7`), see [`HeadsetBatteryQueryCommand`]. GG spec
+    /// `base_arctis_nova_pro_wireless`, via upstream; read upstream on a Nova Pro Wireless `0x12E0` (2026-11-21).
+    HeadsetProBattery = 0xB7,
     /// [EXPERIMENTAL] Modern-family mouse polling rate (0x2B, `00 2b <code>`; 0x6B on a 2.4 GHz receiver PID),
     /// see [`MousePollRateCommand`]. From a community rivalcfg-derived fork, untested on hardware.
     MousePollRate = 0x2B,
@@ -187,7 +190,7 @@ pub enum CommandCode {
     /// **Writes flash.** From GG's device spec via upstream; never sent on hardware.
     RegionWrite = 0x75,
     /// [EXPERIMENTAL] On-board macro data read, see [`MacroReadCommand`]. A tag, never a wire byte: the wire opcode
-    /// is `0xB7`. Tested upstream on `0x1628` (fw 1.19.7, 2026-11-11), not here.
+    /// is `0xB7`, which belongs to [`CommandCode::HeadsetProBattery`]. Tested upstream on `0x1628` (fw 1.19.7, 2026-11-11), not here.
     MacroRead = 0xFA,
     /// [EXPERIMENTAL] Physical layout query, see [`DeviceQueryCommand::Layout`]. A tag, never a wire byte: the wire
     /// opcode `0xF2` is the tag of [`CommandCode::MouseDpi`]. Tested upstream on `0x1628` (2026-11-11), not here.
@@ -288,6 +291,7 @@ impl fmt::Display for CommandCode {
             CommandCode::HeadsetMicVolume => write!(f, "HEADSET_MIC_VOLUME_EXPERIMENTAL"),
             CommandCode::HeadsetAutoOff => write!(f, "HEADSET_AUTO_OFF_EXPERIMENTAL"),
             CommandCode::HeadsetStatus => write!(f, "HEADSET_STATUS_EXPERIMENTAL"),
+            CommandCode::HeadsetProBattery => write!(f, "HEADSET_PRO_BATTERY_EXPERIMENTAL"),
             CommandCode::MousePollRate => write!(f, "MOUSE_POLL_RATE_EXPERIMENTAL"),
             CommandCode::MouseBattery => write!(f, "MOUSE_BATTERY_EXPERIMENTAL"),
             CommandCode::MouseDpi => write!(f, "MOUSE_DPI_EXPERIMENTAL"),
@@ -333,6 +337,7 @@ impl CommandCode {
             0x3A => Some(CommandCode::ApexGen1Direct),
             0x31 => Some(CommandCode::Apex2024Thresholds),
             0x41 => Some(CommandCode::ApexProfileVolatile),
+            0xB7 => Some(CommandCode::HeadsetProBattery),
             0x1F => Some(CommandCode::Apex2023Oled),
             0x35 => Some(CommandCode::MetaToggle),
             0x75 => Some(CommandCode::RegionWrite),
@@ -2948,13 +2953,16 @@ impl HidCommand for OnboardFileCommitCommand {
     }
 }
 
-/// [EXPERIMENTAL] One-byte setting of the Arctis Nova 7 family: `00 <opcode> <value>` zero padded to
-/// [`HEADSET_REPORT_SIZE`], byte 0 being the hidapi report number. `code` selects the setting and fixes the
-/// accepted range of `value`: sidetone `0..=3`, microphone volume `0..=7`, auto-off any minute count.
-/// Source: community forks, never sent from `opengg` on hardware. Never followed by the save frame `00 09`,
-/// which would persist the setting on the headset.
+/// [EXPERIMENTAL] One-byte setting of the headsets in `headsets::nova7`: `<id> <opcode> <value>` zero padded to
+/// [`HEADSET_REPORT_SIZE`], byte 0 being the hidapi report number (`00`, or `06` on the Nova Pro family). `code`
+/// selects the setting; the ceiling checked here is the highest of any model (the per-model range lives in
+/// `headsets::nova7::Nova7Model`), auto-off takes any minute count. Source: community forks and GG's specs, via
+/// upstream; never sent from `opengg` on hardware. Never followed by the save frame `<id> 09`, which would persist
+/// the setting on the headset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadsetSettingCommand {
+    /// Report number in byte 0: `0x00`, or `0x06` on the Nova Pro family.
+    pub report_id: u8,
     /// [`CommandCode::HeadsetSidetone`], [`CommandCode::HeadsetMicVolume`] or [`CommandCode::HeadsetAutoOff`].
     pub code: CommandCode,
     /// Wire value in the range `code` allows.
@@ -2962,10 +2970,10 @@ pub struct HeadsetSettingCommand {
 }
 
 impl HeadsetSettingCommand {
-    /// Highest wire sidetone level.
-    pub const MAX_SIDETONE: u8 = 3;
-    /// Highest wire microphone volume.
-    pub const MAX_MIC_VOLUME: u8 = 7;
+    /// Highest wire sidetone level of any model using these frames (Nova 5 family `0..=10`; Nova 7 `0..=3`).
+    pub const MAX_SIDETONE: u8 = 10;
+    /// Highest wire microphone volume of any model using these frames (Nova 5 family `0..=15`; Nova 7 `0..=7`).
+    pub const MAX_MIC_VOLUME: u8 = 15;
 }
 
 impl HidCommand for HeadsetSettingCommand {
@@ -2978,6 +2986,7 @@ impl HidCommand for HeadsetSettingCommand {
         check_report_buffer(buffer, HEADSET_REPORT_SIZE)?;
         let report = &mut buffer[..HEADSET_REPORT_SIZE];
         report.fill(0);
+        report[0] = self.report_id;
         report[1] = self.code as u8;
         report[2] = self.value;
         Ok(HEADSET_REPORT_SIZE)
@@ -3033,6 +3042,38 @@ impl HidCommand for HeadsetStatusQueryCommand {
 
     fn description(&self) -> String {
         "Headset status query".to_string()
+    }
+}
+
+/// [EXPERIMENTAL] Nova Pro Wireless family battery query: `06 b7` zero padded to [`HEADSET_REPORT_SIZE`], answered
+/// by `[06] b7 <headset 0..=8> <charger 0..=8> <state 1|2|4|8>` (GG spec `base_arctis_nova_pro_wireless`
+/// `battery_status`, via upstream). Read upstream on a Nova Pro Wireless `0x12E0` (2026-11-21), not here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadsetBatteryQueryCommand {
+    /// Report number in byte 0 (`0x06` on the Nova Pro family).
+    pub report_id: u8,
+}
+
+impl HidCommand for HeadsetBatteryQueryCommand {
+    fn command_code(&self) -> CommandCode {
+        CommandCode::HeadsetProBattery
+    }
+
+    fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
+        check_report_buffer(buffer, HEADSET_REPORT_SIZE)?;
+        let report = &mut buffer[..HEADSET_REPORT_SIZE];
+        report.fill(0);
+        report[0] = self.report_id;
+        report[1] = CommandCode::HeadsetProBattery as u8;
+        Ok(HEADSET_REPORT_SIZE)
+    }
+
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn description(&self) -> String {
+        "[EXPERIMENTAL] Headset battery query".to_string()
     }
 }
 
@@ -5324,7 +5365,11 @@ mod tests {
             (CommandCode::HeadsetAutoOff, 0, 0xA3),
             (CommandCode::HeadsetAutoOff, 255, 0xA3),
         ] {
-            let report = headset_report(&HeadsetSettingCommand { code, value });
+            let report = headset_report(&HeadsetSettingCommand {
+                report_id: 0,
+                code,
+                value,
+            });
             assert_eq!(&report[..3], &[0x00, opcode, value]);
             assert!(report[3..].iter().all(|&b| b == 0));
         }
@@ -5334,19 +5379,37 @@ mod tests {
     fn headset_setting_rejects_out_of_range_and_foreign_codes() {
         let mut buffer = [0u8; HEADSET_REPORT_SIZE];
         for (code, value) in [
-            (CommandCode::HeadsetSidetone, 4),
-            (CommandCode::HeadsetMicVolume, 8),
+            (CommandCode::HeadsetSidetone, 11),
+            (CommandCode::HeadsetMicVolume, 16),
             (CommandCode::Apply, 0),
             (CommandCode::HeadsetStatus, 0),
         ] {
-            let command = HeadsetSettingCommand { code, value };
+            let command = HeadsetSettingCommand {
+                report_id: 0,
+                code,
+                value,
+            };
             assert!(command.serialize(&mut buffer, HidDeviceType::Headset).is_err());
         }
         let valid = HeadsetSettingCommand {
+            report_id: 0,
             code: CommandCode::HeadsetSidetone,
             value: 1,
         };
         assert!(valid.serialize(&mut buffer[..10], HidDeviceType::Headset).is_err());
+    }
+
+    #[test]
+    fn nova_pro_frames_carry_report_id_6() {
+        let report = headset_report(&HeadsetSettingCommand {
+            report_id: 6,
+            code: CommandCode::HeadsetMicVolume,
+            value: 10,
+        });
+        assert_eq!(&report[..3], &[0x06, 0x37, 10]);
+        let report = headset_report(&HeadsetBatteryQueryCommand { report_id: 6 });
+        assert_eq!(&report[..2], &[0x06, 0xB7]);
+        assert!(report[2..].iter().all(|&b| b == 0));
     }
 
     #[test]
@@ -5369,6 +5432,7 @@ mod tests {
             (0x37, CommandCode::HeadsetMicVolume),
             (0xA3, CommandCode::HeadsetAutoOff),
             (0xB0, CommandCode::HeadsetStatus),
+            (0xB7, CommandCode::HeadsetProBattery),
         ] {
             assert_eq!(CommandCode::from_report_byte(byte), Some(code));
             assert_eq!(code as u8, byte);

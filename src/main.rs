@@ -452,7 +452,8 @@ fn cmd_headset(manager: &DeviceManager, action: HeadsetAction) -> Result<()> {
 
     eprintln!(
         "{}",
-        "[EXPERIMENTAL] Headset commands come from community forks and are untested on hardware.".yellow()
+        "[EXPERIMENTAL] Headset commands come from community forks and GG's specs, via upstream; untested here."
+            .yellow()
     );
 
     match action {

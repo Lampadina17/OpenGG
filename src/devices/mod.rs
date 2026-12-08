@@ -449,6 +449,22 @@ pub mod product_ids {
     // Arctis Nova 3 Wireless (unverified — GG firmware names only).
     pub const ARCTIS_NOVA_3_WIRELESS_RX: u16 = 0x2267;
     pub const ARCTIS_NOVA_3_WIRELESS_TX: u16 = 0x2269;
+    // Arctis 7+, Nova 4, Nova 5X / 3X, Nova 7 WoW upgrade and Nova Pro variants: PIDs and behaviour from GG's
+    // decrypted device specs, via upstream (2026-10-25), untested; behaviour table in headsets::nova7.
+    pub const ARCTIS_7_PLUS: u16 = 0x220E;
+    pub const ARCTIS_7P_PLUS: u16 = 0x2212;
+    pub const ARCTIS_7X_PLUS: u16 = 0x2216;
+    pub const ARCTIS_7_PLUS_DESTINY_2: u16 = 0x2236;
+    pub const ARCTIS_NOVA_4: u16 = 0x12F2;
+    pub const ARCTIS_NOVA_4X: u16 = 0x12F6;
+    pub const ARCTIS_NOVA_7_WOW_UPGRADE: u16 = 0x22AB;
+    pub const ARCTIS_NOVA_5X: u16 = 0x2253;
+    pub const ARCTIS_NOVA_5X_WHITE: u16 = 0x2264;
+    pub const ARCTIS_NOVA_3X_WIRELESS: u16 = 0x226D;
+    pub const ARCTIS_NOVA_PRO_XBOX: u16 = 0x12CD;
+    pub const ARCTIS_NOVA_PRO_V2: u16 = 0x12FA;
+    pub const ARCTIS_NOVA_PRO_WIRELESS_XBOX: u16 = 0x12E5;
+    pub const ARCTIS_NOVA_PRO_WIRELESS_XBOX_WHITE: u16 = 0x225D;
     // Arctis Nova 7 seen as 0x22A1 (issue #276, lsusb name). [EXPERIMENTAL] protocol, see headsets::nova7.
     pub const ARCTIS_NOVA_7_22A1: u16 = 0x22A1;
     // Arctis Nova 7 family variants. PIDs from community forks, untested; behaviour table in headsets::nova7.
@@ -553,6 +569,20 @@ pub fn device_type_from_product_id(product_id: u16) -> DeviceType {
         | ARCTIS_NOVA_PRO_OMNI
         | ARCTIS_NOVA_3_WIRELESS_RX
         | ARCTIS_NOVA_3_WIRELESS_TX
+        | ARCTIS_7_PLUS
+        | ARCTIS_7P_PLUS
+        | ARCTIS_7X_PLUS
+        | ARCTIS_7_PLUS_DESTINY_2
+        | ARCTIS_NOVA_4
+        | ARCTIS_NOVA_4X
+        | ARCTIS_NOVA_7_WOW_UPGRADE
+        | ARCTIS_NOVA_5X
+        | ARCTIS_NOVA_5X_WHITE
+        | ARCTIS_NOVA_3X_WIRELESS
+        | ARCTIS_NOVA_PRO_XBOX
+        | ARCTIS_NOVA_PRO_V2
+        | ARCTIS_NOVA_PRO_WIRELESS_XBOX
+        | ARCTIS_NOVA_PRO_WIRELESS_XBOX_WHITE
         | ARCTIS_NOVA_7_22A1
         | ARCTIS_NOVA_7_DIABLO_IV
         | ARCTIS_NOVA_7X_V2
@@ -650,6 +680,20 @@ pub fn device_name_from_product_id(product_id: u16) -> &'static str {
         ARCTIS_NOVA_PRO_OMNI => "Arctis Nova Pro Omni",
         ARCTIS_NOVA_3_WIRELESS_RX => "Arctis Nova 3 Wireless (RX)",
         ARCTIS_NOVA_3_WIRELESS_TX => "Arctis Nova 3 Wireless (TX)",
+        ARCTIS_7_PLUS => "Arctis 7+",
+        ARCTIS_7P_PLUS => "Arctis 7P+",
+        ARCTIS_7X_PLUS => "Arctis 7X+",
+        ARCTIS_7_PLUS_DESTINY_2 => "Arctis 7+ Destiny 2",
+        ARCTIS_NOVA_4 => "Arctis Nova 4",
+        ARCTIS_NOVA_4X => "Arctis Nova 4X",
+        ARCTIS_NOVA_7_WOW_UPGRADE => "Arctis Nova 7 World of Warcraft (upgrade)",
+        ARCTIS_NOVA_5X => "Arctis Nova 5X",
+        ARCTIS_NOVA_5X_WHITE => "Arctis Nova 5X White",
+        ARCTIS_NOVA_3X_WIRELESS => "Arctis Nova 3X Wireless",
+        ARCTIS_NOVA_PRO_XBOX => "Arctis Nova Pro (Xbox)",
+        ARCTIS_NOVA_PRO_V2 => "Arctis Nova Pro v2",
+        ARCTIS_NOVA_PRO_WIRELESS_XBOX => "Arctis Nova Pro Wireless (Xbox, TX)",
+        ARCTIS_NOVA_PRO_WIRELESS_XBOX_WHITE => "Arctis Nova Pro Wireless White (Xbox, TX)",
         ARCTIS_NOVA_7_22A1 => "Arctis Nova 7",
         ARCTIS_NOVA_7_DIABLO_IV => "Arctis Nova 7 Diablo IV",
         ARCTIS_NOVA_7X_V2 => "Arctis Nova 7X v2",
