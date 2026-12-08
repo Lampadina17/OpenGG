@@ -162,8 +162,9 @@ impl ApexProTkl2023 {
     }
 
     /// The original Apex Pro speaks OpenRGB's "Gen 1" direct protocol, which needs no init report.
-    /// [EXPERIMENTAL] Apex 5, Apex 7 TKL, Apex Pro TKL (original) and Apex Pro (2024) share it; those four
-    /// come from a community fork's table, unverified, and never ran on hardware here.
+    /// Apex 5, Apex 7 TKL, Apex Pro TKL (original) and Apex Pro (2024) share it. On the Apex Pro (2024) it is
+    /// confirmed (OpenGG's lighting on the owner's board, and an upstream per-key sweep); the other three come from
+    /// a community fork's table and are [EXPERIMENTAL], never run on hardware here.
     fn is_gen1(&self) -> bool {
         matches!(
             self.inner.info().product_id,
@@ -409,19 +410,15 @@ impl ApexProTkl2023 {
             .send_feature(&buffer[..size], ScreenBitmapCommand::REPORT_SIZE)
     }
 
-    /// Draw a picture on the keyboard's screen and send the report that has always followed it.
+    /// Draw a profile picture on the keyboard's screen (`opengg screen`).
     ///
-    /// That report was meant as GG's commit (`69`), but it went out through the generic write with a second report
-    /// ID in front, `00 00 69 ..`, so the board read the command `00`. Sent as built, `69` is
-    /// `disable_gamesense_oled` (Confirmed 2026-12-08: the keyboard takes its screen back), which would undo the
-    /// picture. The bytes the board has always received are kept, written as they are, so `opengg screen` behaves
-    /// as before the generic write was fixed.
+    /// A "commit" used to follow it, meant as GG's `69`. It went out with a second report ID in front (`00 00 69`),
+    /// so the board read the command `00`, a frame no specification defines; sent as built, `69` is
+    /// `disable_gamesense_oled` (Confirmed 2026-12-08), which takes the screen back and would undo the picture. So
+    /// nothing follows the picture now. [EXPERIMENTAL] Whether the board paints its status bar over this picture
+    /// without the old frame is untested.
     pub fn write_screen_picture_committed(&mut self, bitmap: &crate::screen::ScreenBitmap) -> Result<()> {
-        self.write_screen_picture(bitmap)?;
-
-        let mut buffer = [0u8; KEYBOARD_REPORT_SIZE];
-        buffer[2] = crate::devices::CommandCode::ScreenCommit as u8;
-        self.inner.write_profile_packet(&buffer)
+        self.write_screen_picture(bitmap)
     }
 
     /// Draw a picture on the keyboard's screen the way GG's screener does.
@@ -450,8 +447,8 @@ impl ApexProTkl2023 {
     /// `reset-zone-to-background-image` sends `disable_gamesense_oled`, `69` in an output report of 65
     /// (`base_apex_legacy.lisp`, included by `apex_pro_2024.lisp`; `schermoreset.pcapng`, 2026-12-08, GG 80,
     /// fw 4.16.8). The report goes out as built, report ID first, through the same write as the hardware-confirmed
-    /// on-board commands: the generic `send_raw` puts a second `00` in front of it, so the board read the command
-    /// as `00` (why `00 69` "did nothing" before, owner tests 2026-10-26 and 2026-12-08). Only the Apex Pro 2024
+    /// on-board commands. Until 2026-12-08 the generic `send_raw` put a second `00` in front of it, so the board read
+    /// the command as `00` (why `00 69` "did nothing" before, owner tests 2026-10-26 and 2026-12-08). Only the Apex Pro 2024
     /// (`0x1640`): the 2022/2024 TKL family resets its screen with another command (`oled_reset_direct_write`),
     /// which OpenGG does not send. Confirmed on an Apex Pro Gen 3 (`0x1640`, fw 4.16.8, Windows, 2026-12-08): the
     /// keyboard shows its own screen again.
@@ -584,7 +581,7 @@ crate::impl_keyboard_with_delegation!(ApexProTkl2023, {
     async fn write_raw_command(&mut self, code: u8) -> Result<()> {
         let mut buffer = [0u8; KEYBOARD_REPORT_SIZE];
         buffer[1] = code;
-        // Written as it is: `send_raw` would put a second report ID in front and the board would read `00`.
+        // Written as it is, report ID first, through the write of the confirmed on-board commands.
         self.inner.write_profile_packet(&buffer)
     }
 

@@ -17,7 +17,16 @@ pub struct FuzzParams {
     pub delay_ms: u64,
     /// Payload pattern to use
     pub payload_pattern: PayloadPattern,
+    /// The user said yes (`--yes`): without it nothing is sent.
+    pub confirmed: bool,
 }
+
+/// Command bytes the fuzzer never sends: the on-board profile and flash commands of the keyboard families OpenGG
+/// knows (open/erase `88`, buffer write `03`, push `05`, commit `EB`, deploy `89`, region write `75`, key-binding
+/// write `36`, meta key `35`, APPLY / save `09`, mouse save `11`). Since keyboard reports go out as built, a fuzzed
+/// byte reaches the board as a real command; these change what the device keeps across a power cycle. Any other
+/// unknown command may still do so.
+pub const NEVER_FUZZED: &[u8] = &[0x03, 0x05, 0x09, 0x11, 0x35, 0x36, 0x75, 0x88, 0x89, 0xEB];
 
 /// Payload patterns for fuzzing.
 pub enum PayloadPattern {
@@ -46,6 +55,13 @@ pub fn fuzz_keyboard_protocol(manager: &DeviceManager, params: FuzzParams) -> Re
         "Proceed with caution!".red()
     );
     println!("Target: {} (PID: 0x{:04x})", device_info.name, device_info.product_id);
+    if !params.confirmed {
+        return Err(Error::Other(
+            "the fuzzer sends real commands to the keyboard and can change what it stores: run it again with --yes \
+             to go ahead"
+                .to_string(),
+        ));
+    }
     println!("Range: 0x{:02x} - 0x{:02x}", params.start_cmd, params.end_cmd);
     println!("Delay: {}ms", params.delay_ms);
 
@@ -62,6 +78,10 @@ pub fn fuzz_keyboard_protocol(manager: &DeviceManager, params: FuzzParams) -> Re
     for cmd in params.start_cmd..=params.end_cmd {
         // Skip known safe/working commands to avoid interference, or maybe we want to test them too?
         // Let's just log what we are doing.
+        if NEVER_FUZZED.contains(&cmd) {
+            println!("Skipping command 0x{cmd:02x}: it writes to the device's memory");
+            continue;
+        }
         info!("Fuzzing command: 0x{:02x}", cmd);
         print!("Testing command 0x{:02x}... ", cmd);
 

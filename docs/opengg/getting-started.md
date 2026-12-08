@@ -138,10 +138,12 @@ sudo usermod -aG input "$USER"
 The AppImage cannot install either file. Copy the udev rule and the user unit by hand
 from `assets/`.
 
-For `--features remap`, load `uinput` at boot:
+For `--features remap`, load `uinput` at boot and give the `input` group write access to it (a
+separate rule, not installed by any package, because it lets that group inject keystrokes):
 
 ```bash
 sudo cp assets/opengg-uinput.conf /etc/modules-load.d/
+sudo cp assets/70-steelseries-uinput.rules /etc/udev/rules.d/
 ```
 
 ## First run

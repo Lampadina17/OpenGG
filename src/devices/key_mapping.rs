@@ -57,6 +57,10 @@ pub enum KeyId {
     LeftBracket,
     RightBracket,
     Backslash,
+    /// ISO key next to Enter (`#` on UK boards), HID usage `0x32`.
+    NonUsHash,
+    /// ISO key next to left Shift (`\` on UK boards), HID usage `0x64`.
+    NonUsBackslash,
 
     // Second letter row (home row)
     CapsLock,
@@ -184,6 +188,8 @@ impl fmt::Display for KeyId {
             KeyId::LeftBracket => write!(f, "["),
             KeyId::RightBracket => write!(f, "]"),
             KeyId::Backslash => write!(f, "\\"),
+            KeyId::NonUsHash => write!(f, "#"),
+            KeyId::NonUsBackslash => write!(f, "ISO\\"),
 
             KeyId::CapsLock => write!(f, "CAPS"),
             KeyId::A => write!(f, "A"),
@@ -353,6 +359,14 @@ impl KeyMapping {
     pub fn add_key(&mut self, key_id: KeyId, address: KeyAddress) {
         if self.key_map.insert(key_id, address).is_none() {
             self.cached_keys.push(key_id);
+        }
+        self.total_keys = self.key_map.len();
+    }
+
+    /// Remove a key mapping.
+    pub fn remove_key(&mut self, key_id: KeyId) {
+        if self.key_map.remove(&key_id).is_some() {
+            self.cached_keys.retain(|&k| k != key_id);
         }
         self.total_keys = self.key_map.len();
     }
@@ -706,6 +720,21 @@ impl KeyMappingDatabase {
         // SteelSeries key
         mapping.add_key(KeyId::SteelSeriesKey, KeyAddress::new(240));
 
+        // ISO keys: the 0x3A frame carries both usages; lit on the ISO-DE Apex Pro (2024) sweep below. Asked for
+        // on an ISO-DE 0x1610 (upstream issue #372), not yet lit there. Ported from upstream on 2026-12-08.
+        mapping.add_key(KeyId::NonUsHash, KeyAddress::new(0x32));
+        mapping.add_key(KeyId::NonUsBackslash, KeyAddress::new(0x64));
+
+        // Apex Pro (2024): the same map, confirmed upstream by a sweep of all 106 keys of an ISO-DE board (firmware
+        // 4.16.8, Linux, 2026-11-02). Its SteelSeries key sits where Menu would and the 0x3A frame cannot address
+        // 101, so Menu is dropped; the ISO-DE board also has no LED at 49 (ANSI backslash), kept for ANSI boards.
+        let mut pro_2024 = mapping.clone();
+        pro_2024.product_id = product_ids::APEX_PRO_2024;
+        pro_2024.name = "Apex Pro (2024)".to_string();
+        pro_2024.remove_key(KeyId::Menu);
+        pro_2024.supported_hid_codes.retain(|&code| code != 101);
+        self.mappings.insert(product_ids::APEX_PRO_2024, pro_2024);
+
         self.mappings.insert(product_ids::APEX_PRO, mapping);
     }
 
@@ -756,6 +785,36 @@ impl Default for KeyMappingDatabase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apex_pro_2024_uses_the_full_size_map_without_menu() {
+        let db = KeyMappingDatabase::new();
+        let mapping = db.get_mapping(product_ids::APEX_PRO_2024).expect("0x1640 mapping");
+        assert_eq!(mapping.product_id, product_ids::APEX_PRO_2024);
+        assert_eq!(mapping.name, "Apex Pro (2024)");
+        assert_eq!(mapping.layout, KeyboardLayout::FullSize);
+        for (key, usage) in [
+            (KeyId::A, 0x04),
+            (KeyId::NumLock, 0x53),
+            (KeyId::NumEnter, 0x58),
+            (KeyId::Num0, 0x62),
+        ] {
+            assert_eq!(mapping.get_key_address(key), Some(KeyAddress::new(usage)), "{key:?}");
+        }
+        let apex_pro = db.get_mapping(product_ids::APEX_PRO).expect("0x1610 mapping");
+        assert_eq!(apex_pro.product_id, product_ids::APEX_PRO);
+        for map in [mapping, apex_pro] {
+            assert_eq!(map.get_key_address(KeyId::NonUsHash), Some(KeyAddress::new(0x32)));
+            assert_eq!(map.get_key_address(KeyId::NonUsBackslash), Some(KeyAddress::new(0x64)));
+        }
+        assert_eq!(mapping.get_key_address(KeyId::Menu), None);
+        assert!(!mapping.get_all_keys().contains(&KeyId::Menu));
+        assert_eq!(mapping.total_keys, apex_pro.total_keys - 1);
+        let mut without_menu = apex_pro.key_map.clone();
+        without_menu.remove(&KeyId::Menu);
+        assert_eq!(mapping.key_map, without_menu);
+        assert!(!mapping.supported_hid_codes.contains(&101));
+    }
 
     #[test]
     fn test_key_mapping_database() {

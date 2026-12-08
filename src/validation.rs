@@ -372,20 +372,46 @@ impl RgbValidator {
         // Basic connectivity test
         report.add_result(self.test_basic_connectivity(keyboard).await);
 
+        // The direct-frame boards (the Apex Pro family) are lit by whole frames. The zone effect, reliability,
+        // per-key effect and fallback tests go through the generic keyboard, which sends `0x21` zone frames and the
+        // `0x23` per-key placeholder: commands these boards do not define, and since keyboard reports go out as
+        // built they would arrive. Those tests are skipped there.
+        let direct = crate::devices::discovery::keyboard_class(keyboard.info().product_id)
+            == crate::devices::discovery::KeyboardClass::ApexProTkl2023;
+        let skipped = |name: &str| {
+            ValidationResult::success(name.to_string(), Duration::ZERO).with_note(
+                "Skipped: a direct-frame keyboard; the test would send 0x21 / 0x23, which it does not define",
+            )
+        };
+
         // Zone-based RGB tests
         report.add_result(self.test_zone_rgb_basic(keyboard).await);
-        report.add_result(self.test_zone_rgb_effects(keyboard).await);
-        report.add_result(self.test_zone_reliability(keyboard).await);
+        if direct {
+            report.add_result(skipped("Zone RGB Effects"));
+            report.add_result(skipped("Zone Reliability"));
+        } else {
+            report.add_result(self.test_zone_rgb_effects(keyboard).await);
+            report.add_result(self.test_zone_reliability(keyboard).await);
+        }
 
         // Per-key RGB tests (if supported)
         if keyboard.supports_per_key_rgb() {
             report.add_result(self.test_per_key_basic(keyboard).await);
-            report.add_result(self.test_per_key_effects(keyboard).await);
-            report.add_result(self.test_reactive_effects(keyboard).await);
+            if direct {
+                report.add_result(skipped("Per-Key Effects"));
+                report.add_result(skipped("Reactive Effects"));
+            } else {
+                report.add_result(self.test_per_key_effects(keyboard).await);
+                report.add_result(self.test_reactive_effects(keyboard).await);
+            }
         }
 
         // Fallback system tests
-        report.add_result(self.test_fallback_system(keyboard).await);
+        if direct {
+            report.add_result(skipped("Fallback System"));
+        } else {
+            report.add_result(self.test_fallback_system(keyboard).await);
+        }
 
         // Performance tests
         if self.benchmark_mode {

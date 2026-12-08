@@ -28,8 +28,15 @@ Requirements:
 2. Read access to `/dev/input/event*` for the keyboard. Membership in the `input` group
    is the usual way; log out and back in after changing groups.
 
-3. Write access to `/dev/uinput`. Distribution udev rules normally grant this to the
-   `input` group; add a rule if yours does not.
+3. Write access to `/dev/uinput`, for the `input` group:
+
+   ```bash
+   sudo cp assets/70-steelseries-uinput.rules /etc/udev/rules.d/
+   sudo udevadm control --reload && sudo udevadm trigger
+   ```
+
+   It is a separate file, and no package installs it: it lets every member of the
+   `input` group inject keystrokes, so it belongs only on a machine that runs the remapper.
 
 The hidraw udev rules in `assets/70-steelseries.rules` are for lighting and profiles;
 they are not sufficient for evdev access.

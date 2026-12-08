@@ -255,7 +255,7 @@ async fn main() -> Result<()> {
             cmd_verify_performance(&manager, duration, &effect, output).await?;
         }
 
-        Commands::Fuzz { start, end, delay } => {
+        Commands::Fuzz { start, end, delay, yes } => {
             use opengg::devices::fuzz::{FuzzParams, PayloadPattern, fuzz_keyboard_protocol};
 
             let manager = new_device_manager()?;
@@ -264,6 +264,7 @@ async fn main() -> Result<()> {
                 end_cmd: end,
                 delay_ms: delay,
                 payload_pattern: PayloadPattern::Zeros, // Default to zeros for now
+                confirmed: yes,
             };
 
             fuzz_keyboard_protocol(&manager, params)?;

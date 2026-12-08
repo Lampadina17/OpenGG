@@ -1224,8 +1224,8 @@ async fn run_animation_loop(
         let optimal_interval_ms = optimal_interval.as_millis() as u64;
 
         if optimal_interval_ms.abs_diff(current_interval_ms) > 2 {
-            // Create new interval with optimal timing
-            interval = tokio::time::interval(optimal_interval);
+            // Create new interval with optimal timing; `interval_at` so the rebuild does not tick at once (from upstream)
+            interval = tokio::time::interval_at(tokio::time::Instant::now() + optimal_interval, optimal_interval);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
             tracing::debug!(
@@ -1256,7 +1256,7 @@ async fn run_animation_loop(
             // Temporary graceful degradation - increase interval by 50%
             let degraded_interval = optimal_interval.mul_f32(1.5);
             if degraded_interval != interval.period() {
-                interval = tokio::time::interval(degraded_interval);
+                interval = tokio::time::interval_at(tokio::time::Instant::now() + degraded_interval, degraded_interval);
                 interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             }
         }

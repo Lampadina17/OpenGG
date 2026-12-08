@@ -93,7 +93,7 @@ impl Device for ApexM750 {
     }
 
     fn initialize(&mut self) -> Result<()> {
-        // GenericKeyboard::initialize sends APPLY (0x09), which this model must never receive.
+        // Nothing to set up; APPLY (0x09) must never reach this model (GenericKeyboard no longer sends it either).
         Ok(())
     }
 
@@ -115,7 +115,7 @@ impl Device for ApexM750 {
 }
 
 // Hand-written instead of `impl_keyboard_with_delegation!`: the macro forwards the per-key effect and zone
-// effect methods to `GenericKeyboard`, which send its generic `0x21` frames and APPLY (`0x09`). The trait
+// effect methods to `GenericKeyboard`, which send its generic `0x21` frames. The trait
 // defaults for those methods send nothing.
 #[async_trait]
 impl Keyboard for ApexM750 {
