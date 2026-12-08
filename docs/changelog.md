@@ -9,6 +9,12 @@ with the GitHub workflows, so new entries are written by hand.
 
 ## Unreleased
 
+### Fixed
+
+- Keyboard reports sent through the generic path went out with a second report ID (`00 00 <cmd>`), so boards read
+  every command as `00`; they now go out as built (from upstream). APPLY (`0x09`) is no longer sent by the generic
+  keyboard, and the guessed `0x2D` actuation command is not sent to the Apex Pro Gen 3.
+
 ### Added
 
 - Windows installers (per-user NSIS and per-machine MSI) and Linux packages

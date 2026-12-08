@@ -358,6 +358,14 @@ impl ApexProTkl2023 {
     /// Value is in 0.1mm increments (e.g. 4 = 0.4mm, 36 = 3.6mm).
     /// Send actuation command and update cache
     fn send_actuation_command(&mut self, command: ActuationCommand) -> Result<()> {
+        // [EXPERIMENTAL] `0x2D` is a guess. While the generic write doubled the report ID no board ever received it;
+        // now it arrives as sent, so it is kept off the Apex Pro 2024, whose actuation is written in its on-board
+        // profile (the Keybind page).
+        if self.inner.info().product_id == product_ids::APEX_PRO_2024 {
+            return Err(crate::Error::DeviceCommunication(
+                "the Apex Pro 2024 sets actuation in its on-board profile: use the Keybind page".to_string(),
+            ));
+        }
         let report_builder = HidReportBuilder::new(HidDeviceType::Keyboard);
         let mut buffer = [0u8; KEYBOARD_REPORT_SIZE];
         let size = report_builder.build_report(command.clone(), &mut buffer)?;
@@ -401,19 +409,19 @@ impl ApexProTkl2023 {
             .send_feature(&buffer[..size], ScreenBitmapCommand::REPORT_SIZE)
     }
 
-    /// Draw a picture on the keyboard's screen and commit it.
+    /// Draw a picture on the keyboard's screen and send the report that has always followed it.
     ///
-    /// The commit is the command GG sends behind the picture: without it the board
-    /// paints its own status bar over the top of the picture.
+    /// That report was meant as GG's commit (`69`), but it went out through the generic write with a second report
+    /// ID in front, `00 00 69 ..`, so the board read the command `00`. Sent as built, `69` is
+    /// `disable_gamesense_oled` (Confirmed 2026-12-08: the keyboard takes its screen back), which would undo the
+    /// picture. The bytes the board has always received are kept, written as they are, so `opengg screen` behaves
+    /// as before the generic write was fixed.
     pub fn write_screen_picture_committed(&mut self, bitmap: &crate::screen::ScreenBitmap) -> Result<()> {
         self.write_screen_picture(bitmap)?;
 
-        let report_builder = HidReportBuilder::new(HidDeviceType::Keyboard);
         let mut buffer = [0u8; KEYBOARD_REPORT_SIZE];
-        let size = report_builder.build_report(ScreenCommitCommand, &mut buffer)?;
-        self.inner.send_raw(&buffer[..size])?;
-
-        Ok(())
+        buffer[2] = crate::devices::CommandCode::ScreenCommit as u8;
+        self.inner.write_profile_packet(&buffer)
     }
 
     /// Draw a picture on the keyboard's screen the way GG's screener does.

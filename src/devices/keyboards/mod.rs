@@ -16,9 +16,9 @@ pub mod onboard;
 
 use super::diagnostics::{HidOperation, with_global_diagnostics};
 use super::hid_reports::{
-    ApplyCommand, BrightnessCommand, CommandCode, HidDeviceType, HidReportBuilder, MappingEntry, MappingLayer,
-    MappingProtocol, MappingReadAnswer, MappingReadCommand, MappingWriteCommand, MetaMaskCommand, PerKeyRgbBuilder,
-    PerKeyRgbCommand, ProfileChunkCommand, ProfileEraseCommand, ProfileSlotCommand, RgbZoneCommand,
+    BrightnessCommand, CommandCode, HidDeviceType, HidReportBuilder, MappingEntry, MappingLayer, MappingProtocol,
+    MappingReadAnswer, MappingReadCommand, MappingWriteCommand, MetaMaskCommand, PerKeyRgbBuilder, PerKeyRgbCommand,
+    ProfileChunkCommand, ProfileEraseCommand, ProfileSlotCommand, RgbZoneCommand,
 };
 use super::key_mapping::{KeyAddress, KeyId, KeyMapping, KeyMappingDatabase};
 use super::zone_mapping::{ZoneEffect, ZoneFallback, ZoneMapping as ZoneMap};
@@ -611,14 +611,16 @@ impl GenericKeyboard {
 
         let device = self.connected_device()?.lock();
 
+        // `data` is builder output, report ID first: prepending another shifted every command by one byte, so
+        // the board read `00` as the command (fix from upstream, 2026-10-25).
         let result = if let Some(result) = with_global_diagnostics(|diag| {
             diag.record_timed_operation(HidOperation::Send, data, || {
-                write_padded_report(&device, data, 65, true)
+                write_padded_report(&device, data, 65, false)
             })
         }) {
             result
         } else {
-            write_padded_report(&device, data, 65, true)
+            write_padded_report(&device, data, 65, false)
         };
 
         if result.is_ok() {
@@ -661,14 +663,15 @@ impl GenericKeyboard {
             let _lease = gate.acquire()?;
             let device = device.lock();
 
+            // As `send_report`: the report ID is already the first byte of `data`.
             if let Some(result) = with_global_diagnostics(|diag| {
                 diag.record_timed_operation(HidOperation::Send, &data, || {
-                    write_padded_report(&device, &data, 65, true)
+                    write_padded_report(&device, &data, 65, false)
                 })
             }) {
                 result
             } else {
-                write_padded_report(&device, &data, 65, true)
+                write_padded_report(&device, &data, 65, false)
             }
         })
         .await
@@ -818,9 +821,8 @@ impl Device for GenericKeyboard {
     }
 
     fn initialize(&mut self) -> Result<()> {
-        let mut buffer = [0u8; 65];
-        let size = self.report_builder.build_report(ApplyCommand, &mut buffer)?;
-        self.send_report(&buffer[..size])?;
+        // No APPLY (0x09) here. While every report went out with a second report ID the board read it as `00` and
+        // ignored it; sent as built, several of GG's specs call it `save_to_flash` (upstream, 2026-10-25).
         Ok(())
     }
 
@@ -1055,10 +1057,8 @@ impl Keyboard for GenericKeyboard {
     }
 
     async fn apply(&mut self) -> Result<()> {
-        let apply_command = ApplyCommand;
-        let mut buffer = [0u8; 65];
-        let size = self.report_builder.build_report(apply_command, &mut buffer)?;
-        self.send_report_async(&buffer[..size]).await
+        // See `initialize`: APPLY would be a flash save now that it arrives as sent.
+        Ok(())
     }
 
     /// Write the live key bindings of the layers, and the bitmap of the keys the META layer binds.
