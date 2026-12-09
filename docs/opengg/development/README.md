@@ -1,4 +1,4 @@
-# Development
+# 🛠️ Development
 
 Implementation details of OpenGG. **Source code wins over every page here.** Command status is in
 [../reference/protocol-status.md](../reference/protocol-status.md); open work is in

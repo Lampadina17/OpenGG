@@ -1,4 +1,4 @@
-# Desktop app
+# 🖥️ Desktop app
 
 The window is built with Tauri 2 and is included by the default `gui` feature. It is a
 single frameless window with a custom title bar: minimise, maximise/restore, close and a

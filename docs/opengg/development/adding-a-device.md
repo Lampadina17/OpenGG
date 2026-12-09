@@ -1,4 +1,4 @@
-# Adding support for your SteelSeries device
+# ➕ Adding support for your SteelSeries device
 
 OpenGG needs measured protocol evidence before controlling an unsupported device.
 Capture tools are not bundled: record official SteelSeries GG traffic manually with

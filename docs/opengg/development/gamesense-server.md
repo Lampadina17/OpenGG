@@ -1,4 +1,4 @@
-# GameSense API: opengg server and official GG behaviour
+# 🎮 GameSense API: opengg server and official GG behaviour
 
 opengg's server is `src/gamesense/server.rs` (request types in `src/gamesense/mod.rs`). The GG sections
 below were observed against GG 111.0.0 on 2026-05-26 and are reference only.

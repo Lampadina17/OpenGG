@@ -1,4 +1,4 @@
-# Development workflow
+# 🔁 Development workflow
 
 No CI/CD or agent setup is required. Build with `scripts/build.cmd` on Windows or
 `bash scripts/build.sh` on Linux; pass `--release` for an optimized build.

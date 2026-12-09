@@ -1,4 +1,4 @@
-# System monitor, daemon and screens
+# 📊 System monitor, daemon and screens
 
 OpenGG renders GG's **System Monitor** on the 128×40 OLED of the Apex keyboards and
 publishes the same figures as GameSense events. The pieces are:

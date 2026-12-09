@@ -1,4 +1,4 @@
-# File formats
+# 🗃️ File formats
 
 JSON files are UTF-8. Required fields and validation vary by format; do not assume an
 unrecognized field will be rejected or preserved.

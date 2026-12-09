@@ -1,4 +1,4 @@
-# On-board profiles
+# 💾 On-board profiles
 
 An on-board profile lives in the keyboard's flash. Unlike a local profile written by
 `opengg profile save`, it survives a reboot and is used by the keyboard itself,

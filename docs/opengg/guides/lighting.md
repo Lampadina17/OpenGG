@@ -1,4 +1,4 @@
-# Lighting
+# 🌈 Lighting
 
 OpenGG writes lighting over HID. It targets the **first keyboard** that `opengg devices`
 reports and never guesses among several boards: disconnect the extra ones or use the

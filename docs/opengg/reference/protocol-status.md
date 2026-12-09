@@ -1,4 +1,4 @@
-# Protocol status
+# 🧪 Protocol status
 
 Source of truth for every HID command OpenGG implements. The tables below record what is
 confirmed on hardware, what is experimental, and what is a placeholder. Per-device

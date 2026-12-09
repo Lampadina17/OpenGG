@@ -1,4 +1,4 @@
-# Headsets and mice
+# 🎧 Headsets and mice
 
 > [!IMPORTANT]
 > No headset and no mouse is on OpenGG's whitelist of devices tested end to end

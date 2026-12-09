@@ -1,4 +1,4 @@
-# How SteelSeries GG drives its devices
+# 🔬 How SteelSeries GG drives its devices
 
 How official SteelSeries GG works inside, reverse-engineered. This half of the documentation describes GG;
 the other half, [../opengg/](../opengg/getting-started.md), describes OpenGG. A statement here says what GG

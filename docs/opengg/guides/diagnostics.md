@@ -1,4 +1,4 @@
-# Diagnostics and benchmarks
+# 🩺 Diagnostics and benchmarks
 
 OpenGG has two kinds of diagnostics:
 

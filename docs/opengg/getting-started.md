@@ -1,4 +1,4 @@
-# Getting started
+# 🚀 Getting started
 
 This page takes you from a clean machine to a running OpenGG build.
 

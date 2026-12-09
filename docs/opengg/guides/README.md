@@ -1,4 +1,4 @@
-# User guide
+# 📖 User guide
 
 Pages are ordered from the most common task to the most specialised.
 

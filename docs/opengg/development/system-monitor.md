@@ -1,4 +1,4 @@
-# System monitor internals
+# 📊 System monitor internals
 
 How OpenGG reproduces GG's System Monitor on the OLED, and where its Windows figures come from. How GG itself does it
 is in [GG's System Monitor](../../reconstructed/system-monitor.md); commands and settings are in the

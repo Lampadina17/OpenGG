@@ -1,4 +1,4 @@
-# Desktop app internals
+# 🖥️ Desktop app internals
 
 `opengg gui` opens the window of the keyboard: its RGB and its key bindings.
 It is the window alone — it passes no daemon to `gui::run`, so it paints the

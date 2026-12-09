@@ -1,4 +1,4 @@
-# Command line reference
+# 💻 Command line reference
 
 `opengg` is both the CLI and the desktop application. Without a subcommand, Windows
 starts the app (window, tray and daemon); every other platform prints the help.

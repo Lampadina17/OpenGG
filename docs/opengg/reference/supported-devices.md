@@ -1,4 +1,4 @@
-# Supported devices
+# ✅ Supported devices
 
 OpenGG recognises SteelSeries devices by vendor ID `0x1038` and product ID (PID). This page says, for each one,
 how far its support has been checked. A PID in the table does not by itself mean the device works.

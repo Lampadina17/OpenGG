@@ -1,4 +1,4 @@
-# Configuration and data files
+# ⚙️ Configuration and data files
 
 OpenGG keeps everything under the operating system's application configuration
 directory, resolved with `ProjectDirs::from("com", "opengg", "opengg")`:

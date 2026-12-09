@@ -1,4 +1,4 @@
-# Architecture
+# 🏗️ Architecture
 
 One Cargo workspace, one binary, one library. The binary is the user interface; the
 window and the daemon are built on the same library.

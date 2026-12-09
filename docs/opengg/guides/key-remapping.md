@@ -1,4 +1,4 @@
-# Key remapping (Linux)
+# ⌨️ Key remapping (Linux)
 
 > [!WARNING]
 > `[EXPERIMENTAL]` and **never run on hardware**. The feature compiles and its core is
