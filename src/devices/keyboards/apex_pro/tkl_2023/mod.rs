@@ -860,25 +860,17 @@ impl ApexProTkl2023 {
     /// Set actuation point for all keys (global).
     /// Value is in 0.1mm increments (e.g. 4 = 0.4mm, 36 = 3.6mm).
     /// Send actuation command and update cache
-    fn send_actuation_command(&mut self, command: ActuationCommand) -> Result<()> {
-        // [EXPERIMENTAL] `0x2D` is a guess. While the generic write doubled the report ID no board ever received it;
-        // now it arrives as sent, so it is kept off the Apex Pro 2024, whose actuation is written in its on-board
-        // profile (the Keybind page).
-        if self.inner.info().product_id == product_ids::APEX_PRO_2024 {
-            return Err(crate::Error::DeviceCommunication(
-                "the Apex Pro 2024 sets actuation in its on-board profile: use the Keybind page".to_string(),
-            ));
-        }
-        let report_builder = HidReportBuilder::new(HidDeviceType::Keyboard);
-        let mut buffer = [0u8; KEYBOARD_REPORT_SIZE];
-        let size = report_builder.build_report(command.clone(), &mut buffer)?;
-        self.inner.send_raw(&buffer[..size])?;
-        self.inner.update_cached_actuation_point(command.actuation_point);
-        Ok(())
+    fn send_actuation_command(&mut self, _command: ActuationCommand) -> Result<()> {
+        // `0x2D` was a guess with no base in GG: none of GG 125's keyboard specs sends it (2026-12-09). GG sets
+        // actuation live with `38 61` on the wired 2022 TKLs and in the on-board profile on the Apex Pro 2024.
+        Err(crate::Error::DeviceCommunication(
+            "no keyboard takes `0x2D` (GG never sends it): actuation is set live only on the Apex Pro TKL 2022              (`0x1628`), and in the on-board profile on the Apex Pro 2024 (the Keybind page)"
+                .to_string(),
+        ))
     }
 
-    /// On the wired `0x1628` this sends the spec's live hall thresholds for every analog key (0.1-4.0 mm); elsewhere
-    /// the unverified `0x2D` guess.
+    /// On the wired `0x1628` this sends the spec's live hall thresholds for every analog key (0.1-4.0 mm); every
+    /// other keyboard refuses (GG sends no `0x2D`).
     pub fn set_actuation_point(&mut self, value: u8) -> Result<()> {
         if caps::model_caps(self.inner.info().product_id).is_some_and(|caps| caps.can_set_actuation_live) {
             self.send_analog_setting(&AnalogSetting::Actuation {

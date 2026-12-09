@@ -11,6 +11,8 @@ with the GitHub workflows, so new entries are written by hand.
 
 ### Fixed
 
+- The `0x2D` actuation guess is gone: GG sends it to no keyboard. `opengg actuation` and the library refuse live
+  actuation off the Apex Pro TKL 2022 (`0x1628`); the Apex Pro 2024 keeps its Keybind page.
 - OLED of the inherited keyboards per GG 125's specifications (`[EXPERIMENTAL]`, unsafe mode): the picture goes out
   row by row or column by column as GG sends it to each model (the 2019 boards were getting the `0x1640`'s column
   layout), and the Apex 7, Apex 7 (2024), the wired 2024 TKLs (`1F 81`) and the wireless TKLs (`0A` / `4A`) get

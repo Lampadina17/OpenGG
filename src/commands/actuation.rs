@@ -1,5 +1,5 @@
-//! `opengg actuation`: the live analog-key settings of the wired Apex Pro TKL 2023 (`0x1628`), from upstream; the
-//! unverified `0x2D` guess elsewhere.
+//! `opengg actuation`: the live analog-key settings of the wired Apex Pro TKL 2023 (`0x1628`), from upstream. Other
+//! keyboards are refused: GG sends no live actuation command to them (the old `0x2D` guess is gone, 2026-12-09).
 
 use opengg::devices::hid_reports::HallLayer;
 use opengg::devices::keyboards::apex_pro::tkl_2023::caps::model_caps;
@@ -134,25 +134,9 @@ pub(crate) async fn cmd_actuation(manager: &DeviceManager, action: ActuationActi
         return Ok(());
     }
 
-    let AnalogSetting::Actuation {
-        layer: HallLayer::Primary,
-        tenths_mm: Some(value),
-    } = setting
-    else {
-        return Err(Error::InvalidConfig(
-            "this setting is only defined for the wired Apex Pro TKL 2023 (0x1628)".to_string(),
-        ));
-    };
-    if !yes {
-        return Err(Error::InvalidConfig(
-            "on this keyboard actuation goes out as the unverified 0x2D command [EXPERIMENTAL]: nothing is known about \
-             what the board does with it; add --yes to send it"
-                .to_string(),
-        ));
-    }
-    keyboard.initialize()?;
-    keyboard.set_actuation_point(value)?;
-    keyboard.apply().await?;
-    println!("Sent the unverified 0x2D actuation command [EXPERIMENTAL]");
-    Ok(())
+    // No other keyboard sets actuation live in GG's specs: the `0x2D` guess OpenGG used to send has no base there.
+    Err(Error::InvalidConfig(
+        "live actuation is only defined for the wired Apex Pro TKL 2023 (0x1628); the Apex Pro 2024 sets it in its          on-board profile (the Keybind page)"
+            .to_string(),
+    ))
 }
