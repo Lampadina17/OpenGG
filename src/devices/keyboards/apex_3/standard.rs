@@ -14,6 +14,9 @@ use async_trait::async_trait;
 /// 2026-10-25), untested on hardware. Never sends APPLY: on this board `00 09 00` is `save_to_flash`. GG also
 /// sends a driver-mode frame (`00 03 00 00 01`) at start; its effect beyond button routing is not in the spec, so
 /// it is not sent.
+///
+/// [EXPERIMENTAL] The Apex 150 (`0x1616`) is built as this class since 2026-12-09: GG's `apex-150` spec gives it the
+/// same `00 0B 00` ten-LED frame and 33-byte reports, with brightness on `00 05 00`. Untested.
 pub struct Apex3 {
     inner: GenericKeyboard,
 }
@@ -97,7 +100,12 @@ impl Keyboard for Apex3 {
     }
 
     async fn set_brightness(&mut self, brightness: u8) -> Result<()> {
-        self.send(Apex3Command::Brightness(brightness.min(100)))
+        let level = brightness.min(100);
+        // The Apex 150 shares the Apex 3's spec family but takes brightness on `05` (GG `apex-150`).
+        if self.info().product_id == crate::devices::product_ids::APEX_150 {
+            return self.send(Apex3Command::Apex150Brightness(level));
+        }
+        self.send(Apex3Command::Brightness(level))
     }
 
     fn zone_count(&self) -> usize {

@@ -11,6 +11,11 @@ with the GitHub workflows, so new entries are written by hand.
 
 ### Fixed
 
+- Inherited keyboards now get the lighting frames GG 125's specifications define (`[EXPERIMENTAL]`, untested):
+  `0x3A` on the Apex 7 and Apex 7 (2024); `0x21` over the cable and `0x61` through the receiver, 642 bytes, on the
+  wireless TKLs and the Apex Pro Mini Wireless; 645 bytes without `0x4B` on the wired 2024 TKLs; the Apex 3 frame
+  with brightness on `05` on the Apex 150; GG's key table on the Apex 9 TKL. No keyboard gets OpenRGB's `0x4B` init
+  or the firmware poll any more. The Apex Pro Gen 3 `0x1640` is unchanged.
 - Cleanup: the generic headset type no longer holds the guessed `06 xx` frames (battery, sidetone, mic, EQ,
   auto-off); GG's specs show other frames for these settings. No headset could reach them (from upstream).
 

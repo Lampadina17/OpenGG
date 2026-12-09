@@ -1352,13 +1352,9 @@ mod tests {
     }
 
     #[test]
-    fn keyboard_class_leaves_the_unmeasured_platform_siblings_on_lighting_only() {
-        // 0x1614 and 0x1618 moved to the direct-lighting class; 0x1616 still has no protocol of its own.
-        assert_eq!(
-            keyboard_class(0x1616),
-            KeyboardClass::Generic,
-            "0x1616 is a platform sibling nobody has read an answer from"
-        );
+    fn keyboard_class_builds_the_apex_150_as_the_apex_3() {
+        // 0x1616 is GG's Apex 150 (`apex-150`), the Apex 3's zone family, not an Apex 7 sibling.
+        assert_eq!(keyboard_class(0x1616), KeyboardClass::Apex3);
     }
 
     #[test]

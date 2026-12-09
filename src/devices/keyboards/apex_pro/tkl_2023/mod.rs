@@ -65,24 +65,55 @@ pub(crate) const GEN1_FRAME: DirectFrame = DirectFrame {
     keys: TKL_KEYS,
     init: false,
 };
-/// [EXPERIMENTAL] Gen 3 frame (`0x40` after the `0x4B` init), wired Gen 3 model `0x1642`. No test record in this
-/// repo; see the note on [`ApexProTkl2023::direct_packet_id`].
+/// [EXPERIMENTAL] Wired Apex Pro TKL Gen 3 (`0x1642`, Cyberpunk `0x1660`, Steel `0x1662`): GG's `direct_write`
+/// `00 40` in a 645-byte feature report over the 2024 TKL key table, and no `0x4B` init (GG sends none; specs
+/// `apex_pro_tkl_2024*`, `base_apex_2022_wired`, 2026-12-09). Before that day the board got OpenRGB's 643-byte frame
+/// after a `0x4B`. Untested.
 pub(crate) const GEN3_FRAME: DirectFrame = DirectFrame {
     packet_id: CommandCode::Apex2023Direct,
-    length: APEX_2023_PACKET_LENGTH,
-    keys: TKL_KEYS,
-    init: true,
+    length: WIRED_2023_PACKET_LENGTH,
+    keys: &caps::TKL_2024_LIGHTING_KEYS,
+    init: false,
 };
-/// [EXPERIMENTAL] Wireless Apex Pro TKL frame (`0x61` after the `0x4B` init).
-pub(crate) const WIRELESS_FRAME: DirectFrame = DirectFrame {
-    packet_id: CommandCode::Apex2023DirectWireless,
-    ..GEN3_FRAME
-};
-/// [EXPERIMENTAL] Apex 9 TKL / Apex 9 Mini frame: `0x40` in 513 bytes, no init (community fork, untested).
+
+/// [EXPERIMENTAL] Report-ID byte plus the 641 bytes of a wireless Apex 2022 feature report (GG
+/// `base_apex_2022_wireless`, `feature-report-size` 642).
+const WIRELESS_PACKET_LENGTH: usize = 642;
+
+/// [EXPERIMENTAL] The wireless Apex 2022 family's `direct_write`, built as `op | mask` (GG
+/// `base_apex_2022_wireless`): `00 61` through the 2.4 GHz receiver (mask `0x40`), `00 21` over the cable (mask
+/// `0x00`), in a 642-byte feature report, no init. The key table is the model's lighting layout. From GG 125's specs
+/// (2026-12-09); before that day every one of these got `0x61` in 643 bytes after OpenRGB's `0x4B`, which on the
+/// receiver is GG's `oled_reset_direct_write`. A community fork's comment reported `0x61` working over the cable on
+/// the `0x1646`; GG sends `0x21` there. Untested.
+const fn wireless(receiver: bool, keys: &'static [u8]) -> DirectFrame {
+    DirectFrame {
+        packet_id: if receiver {
+            CommandCode::Apex2023DirectWireless
+        } else {
+            CommandCode::RgbControl
+        },
+        length: WIRELESS_PACKET_LENGTH,
+        keys,
+        init: false,
+    }
+}
+/// Apex Pro TKL Wireless (2023): receiver `0x1630`, keyboard `0x1632`; the 2022 TKL layout (as the `0x1628`).
+pub(crate) const WIRELESS_2023_RECEIVER_FRAME: DirectFrame = wireless(true, WIRED_2023_KEYS);
+pub(crate) const WIRELESS_2023_CABLE_FRAME: DirectFrame = wireless(false, WIRED_2023_KEYS);
+/// Apex Pro TKL Wireless Gen 3: receiver `0x1644`, keyboard `0x1646`; the 2024 TKL layout.
+pub(crate) const WIRELESS_2024_RECEIVER_FRAME: DirectFrame = wireless(true, &caps::TKL_2024_LIGHTING_KEYS);
+pub(crate) const WIRELESS_2024_CABLE_FRAME: DirectFrame = wireless(false, &caps::TKL_2024_LIGHTING_KEYS);
+/// Apex Pro Mini Wireless: receiver `0x1624`, keyboard `0x1626`; the Mini layout.
+pub(crate) const MINI_WIRELESS_RECEIVER_FRAME: DirectFrame = wireless(true, &MINI_LIGHTING_KEYS);
+pub(crate) const MINI_WIRELESS_CABLE_FRAME: DirectFrame = wireless(false, &MINI_LIGHTING_KEYS);
+
+/// [EXPERIMENTAL] Apex 9 TKL frame: `0x40` in 513 bytes (`apex_9_tkl`, `feature-report-size` 513), no init, over the
+/// 2022 TKL layout the `0x1628` shares (`base_apex_2022_tkl_layout_lighting`). Untested.
 pub(crate) const APEX_9_FRAME: DirectFrame = DirectFrame {
     packet_id: CommandCode::Apex2023Direct,
     length: APEX_9_PACKET_LENGTH,
-    keys: TKL_KEYS,
+    keys: WIRED_2023_KEYS,
     init: false,
 };
 /// [EXPERIMENTAL] The Mini prism-sync layout, US keys (GG specs `apex_pro_mini`, `apex_pro_mini_2024`, `apex_9_mini`,
@@ -718,11 +749,8 @@ impl ApexProTkl2023 {
         self.frame().length
     }
 
-    /// Direct-mode packet ID, or `None` if the model has no direct frame.
-    ///
-    /// Verified on Apex Pro TKL Wireless Gen 3 hardware: the dongle (`0x1644`) and
-    /// the same keyboard on USB cable (`0x1646`) both answer to the wireless packet
-    /// ID `0x61`, while the wired-only Gen 3 model (`0x1642`) uses `0x40`.
+    /// Direct-mode packet ID, or `None` if the model has no direct frame. GG's specs give `0x61` through a wireless
+    /// receiver, `0x21` over the cable of a wireless board and `0x40` on the wired 2022 boards.
     fn direct_packet_id(&self) -> Option<CommandCode> {
         self.model_frame().map(|f| f.packet_id)
     }
@@ -1517,21 +1545,31 @@ mod tests {
     }
 
     #[test]
-    fn gen3_packet_ids_match_hardware() {
-        // Verified on hardware: the dongle and the same board on cable both answer
-        // to the wireless packet ID; the wired-only model uses 0x40.
-        assert_eq!(
-            keyboard_for(product_ids::APEX_PRO_TKL_WIRELESS_2024_DONGLE).direct_packet_id(),
-            Some(CommandCode::Apex2023DirectWireless)
-        );
-        assert_eq!(
-            keyboard_for(product_ids::APEX_PRO_TKL_WIRELESS_2024).direct_packet_id(),
-            Some(CommandCode::Apex2023DirectWireless)
-        );
-        assert_eq!(
-            keyboard_for(product_ids::APEX_PRO_TKL_2024).direct_packet_id(),
-            Some(CommandCode::Apex2023Direct)
-        );
+    fn packet_ids_follow_gg_specs() {
+        // `op | mask`: `0x61` through a receiver, `0x21` over a wireless board's cable, `0x40` on the wired 2022s.
+        for (pid, packet) in [
+            (
+                product_ids::APEX_PRO_TKL_WIRELESS_2024_DONGLE,
+                CommandCode::Apex2023DirectWireless,
+            ),
+            (
+                product_ids::APEX_PRO_TKL_2023_WIRELESS_2,
+                CommandCode::Apex2023DirectWireless,
+            ),
+            (
+                product_ids::APEX_PRO_MINI_WIRELESS_DONGLE,
+                CommandCode::Apex2023DirectWireless,
+            ),
+            (product_ids::APEX_PRO_TKL_WIRELESS_2024, CommandCode::RgbControl),
+            (product_ids::APEX_PRO_TKL_2023_WIRELESS, CommandCode::RgbControl),
+            (product_ids::APEX_PRO_MINI_WIRELESS, CommandCode::RgbControl),
+            (product_ids::APEX_PRO_TKL_2024, CommandCode::Apex2023Direct),
+        ] {
+            let keyboard = keyboard_for(pid);
+            assert_eq!(keyboard.direct_packet_id(), Some(packet), "{pid:#06x}");
+            let frame = keyboard.frame_for(&keyboard.direct_entries(|_| Color::RED)).unwrap();
+            assert_eq!(frame[1], packet as u8, "{pid:#06x}");
+        }
     }
 
     #[test]
@@ -1666,10 +1704,38 @@ mod tests {
     }
 
     #[test]
-    fn gen3_keeps_the_112_key_table() {
-        let keyboard = keyboard_for(product_ids::APEX_PRO_TKL_2024);
-        assert_eq!(keyboard.direct_keys().len(), 112);
-        assert_eq!(keyboard.direct_packet_length(), APEX_2023_PACKET_LENGTH);
+    fn gen3_takes_the_2024_tkl_table_in_645_bytes() {
+        for pid in [
+            product_ids::APEX_PRO_TKL_2024,
+            product_ids::APEX_PRO_TKL_2024_CYBER,
+            product_ids::APEX_PRO_TKL_2024_STEEL,
+        ] {
+            let keyboard = keyboard_for(pid);
+            assert_eq!(keyboard.direct_keys(), &caps::TKL_2024_LIGHTING_KEYS[..], "{pid:#06x}");
+            assert_eq!(keyboard.direct_packet_length(), 645, "{pid:#06x}");
+        }
+    }
+
+    #[test]
+    fn wireless_frames_are_642_bytes_over_the_layout_of_the_model() {
+        for (pid, keys) in [
+            (product_ids::APEX_PRO_TKL_2023_WIRELESS, WIRED_2023_KEYS),
+            (product_ids::APEX_PRO_TKL_2023_WIRELESS_2, WIRED_2023_KEYS),
+            (
+                product_ids::APEX_PRO_TKL_WIRELESS_2024,
+                &caps::TKL_2024_LIGHTING_KEYS[..],
+            ),
+            (
+                product_ids::APEX_PRO_TKL_WIRELESS_2024_DONGLE,
+                &caps::TKL_2024_LIGHTING_KEYS[..],
+            ),
+            (product_ids::APEX_PRO_MINI_WIRELESS, &MINI_LIGHTING_KEYS[..]),
+            (product_ids::APEX_PRO_MINI_WIRELESS_DONGLE, &MINI_LIGHTING_KEYS[..]),
+        ] {
+            let keyboard = keyboard_for(pid);
+            assert_eq!(keyboard.direct_keys(), keys, "{pid:#06x}");
+            assert_eq!(keyboard.direct_packet_length(), 642, "{pid:#06x}");
+        }
     }
 
     #[test]
@@ -1684,13 +1750,13 @@ mod tests {
         );
         assert_eq!(keyboard.direct_packet_length(), 513, "{pid:#06x}");
         assert!(!keyboard.needs_init(), "{pid:#06x}");
-        assert_eq!(keyboard.direct_keys().len(), 112);
+        assert_eq!(keyboard.direct_keys(), WIRED_2023_KEYS);
 
         let frame = keyboard.frame_for(&keyboard.direct_entries(|_| Color::RED)).unwrap();
         assert_eq!(frame.len(), 513);
-        assert_eq!(&frame[..7], &[0x00, 0x40, 0x70, 0x04, 0xFF, 0x00, 0x00]);
-        assert!(frame[3 + 112 * 4..].iter().all(|&b| b == 0));
-        assert!((513 - 3) / 4 >= TKL_KEYS.len());
+        let count = u8::try_from(WIRED_2023_KEYS.len()).unwrap();
+        assert_eq!(&frame[..7], &[0x00, 0x40, count, 0x04, 0xFF, 0x00, 0x00]);
+        assert!(frame[3 + WIRED_2023_KEYS.len() * 4..].iter().all(|&b| b == 0));
     }
 
     #[test]
@@ -1700,6 +1766,8 @@ mod tests {
             product_ids::APEX_7_TKL,
             product_ids::APEX_PRO_TKL,
             product_ids::APEX_PRO_2024,
+            product_ids::APEX_7,
+            product_ids::APEX_7_2024,
         ] {
             let keyboard = keyboard_for(pid);
             assert_eq!(
@@ -1714,21 +1782,15 @@ mod tests {
     }
 
     #[test]
-    fn init_is_needed_only_where_it_was_before() {
-        assert!(!keyboard_for(product_ids::APEX_PRO_TKL_2023).needs_init());
-        assert!(!keyboard_for(product_ids::APEX_PRO).needs_init());
-        for pid in [
-            product_ids::APEX_PRO_TKL_2024,
-            product_ids::APEX_PRO_TKL_WIRELESS_2024_DONGLE,
-            product_ids::APEX_PRO_TKL_WIRELESS_2024,
-        ] {
-            assert!(keyboard_for(pid).needs_init(), "{pid:#06x}");
+    fn no_model_sends_the_0x4b_init() {
+        // GG sends no `0x4B` before a direct frame on any of these (through a receiver it is `oled_reset_direct_write`).
+        for m in crate::devices::keyboards::models::KEYBOARD_MODELS {
+            assert!(
+                m.direct.is_none_or(|d| !d.frame(false).init && !d.frame(true).init),
+                "{:#06x}",
+                m.product_id
+            );
         }
-    }
-
-    #[test]
-    fn apex_7_keeps_its_own_class_and_no_direct_frame() {
-        assert_eq!(keyboard_for(product_ids::APEX_7).direct_packet_id(), None);
     }
 
     #[test]

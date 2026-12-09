@@ -1,5 +1,6 @@
-//! The Apex 7 keyboard device: standard lighting control through [`GenericKeyboard`], plus the
-//! on-board profile read, write and deploy of its legacy "macho" protocol.
+//! The Apex 7 keyboard device: GG's legacy-family direct lighting (`00 3A`, through
+//! [`ApexProTkl2023`], `[EXPERIMENTAL]` here), plus the on-board profile read, write and deploy of its legacy
+//! "macho" protocol.
 //!
 //! Frame construction, reply parsing, payload geometry and decoding live in
 //! [`crate::devices::keyboards::protocol::macho::profile`]; every wire fact the transfers depend on is stated
@@ -21,6 +22,7 @@ use std::ops::{Deref, DerefMut};
 use async_trait::async_trait;
 
 use crate::devices::key_mapping::{KeyId, KeyMapping};
+use crate::devices::keyboards::apex_pro::tkl_2023::ApexProTkl2023;
 use crate::devices::keyboards::onboard::OnboardProfileCodec;
 use crate::devices::keyboards::protocol::macho::profile::{
     Apex7Onboard, OLED_LEN, OLED_OFFSET, ProfileImage, WriteStats, checksum_offset, compute_checksum,
@@ -48,12 +50,24 @@ use crate::rgb::{Color, PerKeyEffect};
 /// [`Keyboard::supports_onboard_profile`](crate::devices::keyboards::Keyboard::supports_onboard_profile)
 /// reports that answer for the keyboard the manager opened. No product-ID table is consulted.
 pub struct Apex7 {
-    inner: GenericKeyboard,
+    /// The direct lighting class, which derefs to the generic keyboard the on-board transfers run on. Its own
+    /// overrides are lighting and screen methods only; everything else reaches the generic keyboard unchanged.
+    inner: ApexProTkl2023,
 }
 
 impl Apex7 {
     pub fn new(keyboard: GenericKeyboard) -> Self {
-        Self { inner: keyboard }
+        Self {
+            inner: ApexProTkl2023::new(keyboard),
+        }
+    }
+
+    fn generic(&self) -> &GenericKeyboard {
+        &self.inner
+    }
+
+    fn generic_mut(&mut self) -> &mut GenericKeyboard {
+        &mut self.inner
     }
     pub fn write_screen_bitmap(&self, bitmap: &crate::screen::ScreenBitmap, profile: u8) -> Result<()> {
         validate_profile(profile)?;
@@ -84,17 +98,17 @@ impl Apex7 {
     }
 
     pub fn read_profile(&self, profile: u8) -> Result<ProfileImage> {
-        self.inner.read_profile(profile)
+        self.generic().read_profile(profile)
     }
 
     /// Write one on-board profile slot with `payload` bytes, then deploy the slot.
     pub fn write_profile(&self, profile: u8, payload: &[u8]) -> Result<WriteStats> {
-        self.inner.write_profile(profile, payload)
+        self.generic().write_profile(profile, payload)
     }
 
     /// Make the keyboard run a profile slot.
     pub fn deploy_profile(&self, profile: u8) -> Result<()> {
-        self.inner.deploy_profile(profile)
+        self.generic().deploy_profile(profile)
     }
 }
 
@@ -116,31 +130,31 @@ impl DerefMut for Apex7 {
 // Delegate Device trait.
 impl Device for Apex7 {
     fn info(&self) -> &crate::devices::DeviceInfo {
-        self.inner.info()
+        self.generic().info()
     }
 
     fn device_type(&self) -> DeviceType {
-        self.inner.device_type()
+        self.generic().device_type()
     }
 
     fn initialize(&mut self) -> Result<()> {
-        self.inner.initialize()
+        self.generic_mut().initialize()
     }
 
     fn close(&mut self) -> Result<()> {
-        self.inner.close()
+        self.generic_mut().close()
     }
 
     fn is_connected(&self) -> bool {
-        self.inner.is_connected()
+        self.generic().is_connected()
     }
 
     fn send_raw(&mut self, data: &[u8]) -> Result<()> {
-        self.inner.send_raw(data)
+        self.generic_mut().send_raw(data)
     }
 
     fn receive_raw(&mut self, buf: &mut [u8]) -> Result<usize> {
-        self.inner.receive_raw(buf)
+        self.generic_mut().receive_raw(buf)
     }
 }
 
@@ -156,7 +170,7 @@ crate::impl_keyboard_with_delegation!(Apex7, {
     }
 
     fn begin_onboard_transaction(&self) -> Result<crate::devices::keyboards::io_gate::DeviceIoGuard<'_>> {
-        self.inner.begin_onboard_transaction()
+        self.generic().begin_onboard_transaction()
     }
 
     async fn read_onboard_profile(&self, profile: u8) -> Result<ProfileImage> {
@@ -184,8 +198,20 @@ crate::impl_keyboard_with_delegation!(Apex7, {
         self.write_screen_bitmap(bitmap, slot)
     }
 
-    // Lighting is the generic keyboard's. The macro delegates only the query methods, so without these
-    // the trait defaults answer: `set_color` errors and the rest silently do nothing.
+    /// `[EXPERIMENTAL]` GG's `gamesense_oled_display` (`00 61`), as on the Apex Pro 2024; the picture is not
+    /// written into a profile.
+    async fn write_screen_gamesense(&mut self, bitmap: &crate::screen::ScreenBitmap) -> Result<()> {
+        self.inner.write_screen_gamesense(bitmap).await
+    }
+
+    /// `[EXPERIMENTAL]` GG's `disable_gamesense_oled` (`69`).
+    async fn release_screen(&mut self) -> Result<()> {
+        self.inner.release_screen().await
+    }
+
+    // Lighting is GG's legacy-family direct frame `00 3A` (spec `apex_7` on `base_apex_legacy`), sent by the
+    // direct class; `[EXPERIMENTAL]` on this board. Before 2026-12-09 it was the generic `21 FF` frame. The
+    // actuation methods go to the direct class too, which refuses them here (no capability row).
     async fn apply(&mut self) -> Result<()> {
         self.inner.apply().await
     }

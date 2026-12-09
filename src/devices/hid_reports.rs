@@ -1253,6 +1253,8 @@ pub enum Apex3Command {
     Colors([Color; 10]),
     /// `00 0A 00 <0..=100>` (GG `global_brightness`).
     Brightness(u8),
+    /// `00 05 00 <0..=100>`: the Apex 150's `global_brightness` (spec `apex-150`, where `0A` sets one LED).
+    Apex150Brightness(u8),
 }
 
 impl HidCommand for Apex3Command {
@@ -1276,12 +1278,16 @@ impl HidCommand for Apex3Command {
                 report[1] = 0x0A;
                 report[3] = *level;
             }
+            Self::Apex150Brightness(level) => {
+                report[1] = 0x05;
+                report[3] = *level;
+            }
         }
         Ok(APEX_3_REPORT_SIZE)
     }
 
     fn validate(&self) -> Result<()> {
-        if let Self::Brightness(level) = self
+        if let Self::Brightness(level) | Self::Apex150Brightness(level) = self
             && *level > 100
         {
             return Err(Error::InvalidConfig(format!(
@@ -1295,6 +1301,7 @@ impl HidCommand for Apex3Command {
         match self {
             Self::Colors(_) => "Apex 3 ten-zone colours".to_string(),
             Self::Brightness(level) => format!("Apex 3 brightness {level}"),
+            Self::Apex150Brightness(level) => format!("Apex 150 brightness {level}"),
         }
     }
 }
@@ -1911,10 +1918,12 @@ impl MappingReadAnswer {
 /// see docs/reconstructed/captures/apex-pro-tkl-2023.md.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectFrameCommand<'a> {
-    /// Frame packet id: [`CommandCode::Apex2023Direct`], [`CommandCode::Apex2023DirectWireless`] or
+    /// Frame packet id: [`CommandCode::Apex2023Direct`], [`CommandCode::Apex2023DirectWireless`] (wireless
+    /// receiver), [`CommandCode::RgbControl`] (`0x21`, a wireless board over its cable) or
     /// [`CommandCode::ApexGen1Direct`].
     pub packet: CommandCode,
-    /// Report length including the report-ID byte (643; 645 for the wired 2023 model; 513 for the Apex 9 pair).
+    /// Report length including the report-ID byte (643 on GG's legacy family; 645 on the wired 2022 TKLs; 642 on
+    /// the wireless family; 513 on the Apex 9 and Mini boards).
     pub report_len: usize,
     /// `(HID usage, colour)` per key, in the order the board expects.
     pub entries: &'a [(u8, Color)],
@@ -1947,7 +1956,10 @@ impl HidCommand for DirectFrameCommand<'_> {
     fn validate(&self) -> Result<()> {
         if !matches!(
             self.packet,
-            CommandCode::Apex2023Direct | CommandCode::Apex2023DirectWireless | CommandCode::ApexGen1Direct
+            CommandCode::Apex2023Direct
+                | CommandCode::Apex2023DirectWireless
+                | CommandCode::RgbControl
+                | CommandCode::ApexGen1Direct
         ) {
             return Err(Error::InvalidConfig(format!(
                 "{} is not a direct-mode frame packet id",
