@@ -48,8 +48,11 @@ The page (`src-tauri/frontend/keymap/page.js`) calls four commands of `src/gui/k
 | `keymap_switch` | makes the keyboard run another config |
 
 `keymap_write` and `keymap_switch` refuse any keyboard but the Apex Pro 2024 (`0x1640`). `page_state` reports
-`full_support` for a keyboard on the whitelist (`src/devices/whitelist.rs`); for any other keyboard `main.js` disables the tabs marked
-`data-tested-only` (Keybind, OLED) and shows the `#untested-banner` note. Beneath the window the same whitelist
+`full_support` for a keyboard on the whitelist (`src/devices/whitelist.rs`) and `oled` from
+`devices::keyboards::oled::oled_allowed`; for any other keyboard `main.js` disables the tab marked
+`data-tested-only` (Keybind), disables the OLED tab (`data-feature="oled"`) unless `oled` is set (`state.oledAllowed`), and
+shows the `#untested-banner` note. The daemon paints an inherited keyboard's OLED only after the window called
+`oled::choose` for it (`oled_painted`), and `set_unsafe_mode(false)` gives those screens back first. Beneath the window the same whitelist
 holds: `DeviceManager::open_keyboard` wraps every keyboard off it in `Untested`, which passes the lighting and
 refuses the rest, and `open_headset` and `open_mouse` refuse every device off it. Unsafe mode lets the devices
 someone has worked on through (`is_allowed_*` in `src/devices/whitelist.rs`).
