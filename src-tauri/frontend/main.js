@@ -855,9 +855,7 @@ $("unsafe-mode").onchange = async () => {
         const ok = await window.Confirm.ask({
             eyebrow: "UNSAFE MODE",
             title: "Use untested support?",
-            message: "Unlocks the support OpenGG inherited for devices other developers have worked on. None of it is tested on hardware by this project.",
             warning: "Partly implemented features, possibly never tested, including writes to a device's memory. Turn it on only if you know what you are doing.",
-            note: "Saved in config.toml. Keybind stays the Apex Pro Gen 3's. A headset or mouse already plugged in is picked up when it is plugged in again.",
             confirm: "Turn on",
         });
         if (!ok) {
