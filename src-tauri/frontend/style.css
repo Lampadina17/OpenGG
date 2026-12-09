@@ -2955,7 +2955,7 @@ body:has(#page-oled.is-on):has(#oled-view-monitor:not([hidden])) #save-profile-f
     margin-top: 8px
 }
 
-/* Unsafe mode, at the foot of the sidebar: a normal switch in a box like the device chip under it. */
+/* Unsafe mode, at the foot of the sidebar: a switch in a box like the device chip under it, yellow while on. */
 .unsafe-mode {
     justify-content: space-between;
     gap: 8px;
@@ -2998,6 +2998,26 @@ body:has(#page-oled.is-on):has(#oled-view-monitor:not([hidden])) #save-profile-f
 
 .unsafe-mode input:checked + .switch-track .switch-knob {
     transform: translateX(14px)
+}
+
+/* On: the box and the switch turn the warning yellow of the unsafe-mode popup. */
+.unsafe-mode.is-on {
+    background: var(--warn-wash);
+    border-color: var(--warn-line)
+}
+
+.unsafe-mode.is-on .unsafe-mode-title,
+.unsafe-mode.is-on .unsafe-mode-note {
+    color: var(--warn)
+}
+
+.unsafe-mode input:checked + .switch-track {
+    background: var(--warn);
+    border-color: var(--warn)
+}
+
+.unsafe-mode input:checked + .switch-track .switch-knob {
+    background: var(--popup-surface)
 }
 
 .unsafe-mode input:focus-visible + .switch-track {
