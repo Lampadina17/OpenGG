@@ -37,8 +37,61 @@ pub(super) fn read_system_accent() -> Option<[u8; 3]> {
     Some([color as u8, (color >> 8) as u8, (color >> 16) as u8])
 }
 
+/// The desktop's accent: the freedesktop portal (GNOME 47 and later, KDE), else the colour the GTK theme is named
+/// after (GNOME 46 has no accent setting: Ubuntu 24.04 picks a `Yaru-<colour>` theme instead).
 #[cfg(target_os = "linux")]
-fn read_system_accent() -> Option<[u8; 3]> {
+pub(super) fn read_system_accent() -> Option<[u8; 3]> {
+    portal_accent().or_else(theme_accent)
+}
+
+/// The accent of the GTK theme, from its name (`Yaru-blue-dark`, `Fluent-grey-Dark`, `Orchis-Purple`).
+#[cfg(target_os = "linux")]
+fn theme_accent() -> Option<[u8; 3]> {
+    use gio::prelude::*;
+
+    const SCHEMA: &str = "org.gnome.desktop.interface";
+    // `Settings::new` aborts on a missing schema: look it up first.
+    gio::SettingsSchemaSource::default()?.lookup(SCHEMA, true)?;
+    let theme = gio::Settings::new(SCHEMA).string("gtk-theme");
+    accent_of_theme(theme.as_str())
+}
+
+/// The accent a GTK theme is named after. Yaru's colours are Ubuntu's; the others are the usual Material shades
+/// the Fluent, Orchis and Colloid themes use.
+#[cfg(any(target_os = "linux", test))]
+fn accent_of_theme(theme: &str) -> Option<[u8; 3]> {
+    let theme = theme.to_ascii_lowercase();
+    let mut words = theme.split(['-', '_', ' ']);
+    let family = words.next()?;
+    let words: Vec<&str> = words.collect();
+    let colour = |name: &str| words.contains(&name);
+    let named = [
+        ("bark", [0x78, 0x78, 0x59]),
+        ("sage", [0x65, 0x7b, 0x69]),
+        ("olive", [0x4b, 0x85, 0x01]),
+        ("viridian", [0x03, 0x87, 0x5b]),
+        ("prussiangreen", [0x30, 0x82, 0x80]),
+        ("blue", [0x00, 0x73, 0xe5]),
+        ("purple", [0x77, 0x64, 0xd8]),
+        ("magenta", [0xb3, 0x4c, 0xb3]),
+        ("red", [0xda, 0x34, 0x50]),
+        ("pink", [0xec, 0x40, 0x7a]),
+        ("orange", [0xe9, 0x54, 0x20]),
+        ("yellow", [0xfb, 0xc0, 0x2d]),
+        ("green", [0x4c, 0xaf, 0x50]),
+        ("teal", [0x00, 0x96, 0x88]),
+        ("grey", [0x9e, 0x9e, 0x9e]),
+        ("gray", [0x9e, 0x9e, 0x9e]),
+    ];
+    if let Some((_, rgb)) = named.iter().find(|(name, _)| colour(name)) {
+        return Some(*rgb);
+    }
+    // Plain Yaru is Ubuntu's orange.
+    (family == "yaru").then_some([0xe9, 0x54, 0x20])
+}
+
+#[cfg(target_os = "linux")]
+fn portal_accent() -> Option<[u8; 3]> {
     use gio::glib::variant::ToVariant;
 
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
@@ -80,4 +133,21 @@ fn channels_to_rgb(channels: [f64; 3]) -> Option<[u8; 3]> {
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 fn read_system_accent() -> Option<[u8; 3]> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::accent_of_theme;
+
+    #[test]
+    fn the_accent_comes_from_the_colour_in_the_theme_name() {
+        assert_eq!(accent_of_theme("Fluent-grey-Dark"), Some([0x9e, 0x9e, 0x9e]));
+        assert_eq!(accent_of_theme("Yaru-blue-dark"), Some([0x00, 0x73, 0xe5]));
+        assert_eq!(accent_of_theme("Yaru-prussiangreen"), Some([0x30, 0x82, 0x80]));
+        assert_eq!(accent_of_theme("Yaru-dark"), Some([0xe9, 0x54, 0x20]));
+        assert_eq!(accent_of_theme("Orchis-Purple-Dark"), Some([0x77, 0x64, 0xd8]));
+        assert_eq!(accent_of_theme("Adwaita-dark"), None);
+        // A colour word inside the family name is not an accent.
+        assert_eq!(accent_of_theme("Redmond"), None);
+    }
 }

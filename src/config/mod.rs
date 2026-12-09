@@ -211,7 +211,7 @@ pub struct LightingConfig {
     /// opengg then leaves them alone: it does not paint them, and the window
     /// says so instead of offering controls that would not work.
     pub external: bool,
-    /// Follow the Windows accent while the desktop app runs (including in the tray).
+    /// Follow the system accent (Windows, or the desktop's on Linux) while the desktop app runs (including in the tray).
     pub follow_accent: bool,
 }
 
@@ -221,7 +221,7 @@ pub struct LightingConfig {
 pub struct DeviceSettings {
     /// Another program manages this device's lights.
     pub external: bool,
-    /// This device's lights follow the Windows accent.
+    /// This device's lights follow the system accent.
     pub follow_accent: bool,
     /// What the window last painted on it.
     pub lighting: Option<WindowLighting>,

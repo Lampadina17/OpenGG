@@ -270,10 +270,16 @@ for (const color of EDITOR_COLORS) {
     $("editor-palette").appendChild(button);
 }
 
+// The accent the keyboard can follow: Windows' own, or the desktop's on Linux.
+const ACCENT_NAME = navigator.userAgent.includes("Windows") ? "Windows accent" : "system accent";
+$("editor-accent").setAttribute("aria-label", `Follow the ${ACCENT_NAME} colour`);
+$("editor-accent").title = `Follow the ${ACCENT_NAME} colour on the whole keyboard`;
+$("editor-accent").lastChild.textContent = ACCENT_NAME[0].toUpperCase() + ACCENT_NAME.slice(1);
+
 $("editor-accent").addEventListener("click", async () => {
     try {
         const color = await invoke("system_accent");
-        if (!color) throw new Error("Windows accent colour is unavailable.");
+        if (!color) throw new Error(`The ${ACCENT_NAME} colour is unavailable.`);
         setEditorColor(hex(color), true);
         $("editor-error").hidden = true;
     } catch (reason) {
@@ -293,7 +299,7 @@ function updateEditorCount() {
     $("editor-perkey").hidden = !state.perKeyEditor || editorFollowAccent;
     $("editor-second-color").disabled = editorFollowAccent;
     $("editor-color-help").textContent = editorFollowAccent
-        ? "Follows the Windows accent on the whole keyboard. Choose a normal colour to stop following."
+        ? `Follows the ${ACCENT_NAME} on the whole keyboard. Choose a normal colour to stop following.`
         : "Choose a preset or enter a hex colour, for example #FF8800.";
     $("editor-count").textContent = parts.length ? `${parts.join(" and ")} changed` : "No changes";
     $("editor-apply").disabled = parts.length === 0;
@@ -424,7 +430,7 @@ $("editor-apply").addEventListener("click", async () => {
         }
         editorChanges.clear();
         $("editor-error").hidden = true;
-        say(editorFollowAccent ? "The keyboard follows the Windows accent colour."
+        say(editorFollowAccent ? `The keyboard follows the ${ACCENT_NAME} colour.`
             : keysChanged ? "The colours are applied to the keyboard." : "The colour is applied to the keyboard.");
     } catch (reason) {
         $("editor-error").textContent = String(reason);

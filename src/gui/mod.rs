@@ -283,7 +283,7 @@ fn lighting_state(state: &AppState) -> LightingState {
         brightness: lighting.brightness,
         external: settings.external,
         follow_accent: settings.follow_accent,
-        accent_supported: cfg!(target_os = "windows"),
+        accent_supported: cfg!(any(target_os = "windows", target_os = "linux")),
         message: lighting.last_message().map(str::to_string),
     }
 }

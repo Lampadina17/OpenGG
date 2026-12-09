@@ -102,11 +102,13 @@ or enable **External lighting control** on the RGB page. OpenGG then:
 Two programs writing the same LEDs produce flicker and unpredictable colours. Only one
 should be active.
 
-## Follow Windows accent
+## Follow the system accent
 
-On Windows, open the colour picker from the keyboard preview, choose the
-**Windows accent** colour and select **Apply colours** to follow the system's
-accent colour on the entire keyboard. Brightness remains adjustable. OpenGG checks
+Open the colour picker from the keyboard preview, choose the **Windows accent**
+(on Linux, **System accent**) colour and select **Apply colours** to follow the
+system's accent colour on the entire keyboard. On Linux the accent comes from the
+desktop portal (GNOME 47 and later, KDE), or else from the colour the GTK theme is
+named after (`Yaru-blue`, `Fluent-grey-Dark`), as on GNOME 46. Brightness remains adjustable. OpenGG checks
 for colour changes every two seconds, including while hidden in the system tray.
 The preference is saved as `lighting.follow_accent` in `config.toml`.
 

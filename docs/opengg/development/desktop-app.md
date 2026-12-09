@@ -108,7 +108,7 @@ read-backs.
 | `src/gui/keymap.rs` | the Keybind page: read, plan, write, switch |
 | `src/gui/blocking.rs` | device work on a thread of its own, off the window's threads |
 | `src/gui/lighting.rs` | the lighting: the effect, the colour, the calls to the keyboard |
-| `src/gui/accent_lighting.rs` | the Windows accent colour on the keyboard |
+| `src/gui/accent_lighting.rs` | the system accent colour on the keyboard (Windows, Linux) |
 | `src/gui/service.rs` | Linux: starts the `opengg.service` user unit and sends it the window's lighting |
 | `src/gui/appearance.rs` | the desktop accent, read without changing system settings |
 | `src/gui/display.rs` | the screen: the frame the daemon shows, and the picture sent to it |

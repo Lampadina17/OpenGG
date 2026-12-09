@@ -1,7 +1,8 @@
-//! Windows accent lighting runs on the backend, even when the window is hidden.
+//! Accent lighting (the Windows accent, or the desktop accent on Linux) runs on the backend, even when the window
+//! is hidden.
 
 use tauri::State;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use tauri::{Emitter, Manager};
 
 use super::lighting::{EffectChoice, LightingPanel};
@@ -23,16 +24,16 @@ fn paint_accent(panel: &mut LightingPanel, rgb: [u8; 3], force: bool) -> bool {
 
 #[tauri::command]
 pub(super) fn set_follow_accent(state: State<'_, AppState>, enabled: bool) -> Result<LightingState, String> {
-    if enabled && !cfg!(target_os = "windows") {
-        return Err("Follow Windows accent is only available on Windows".to_string());
+    if enabled && !cfg!(any(target_os = "windows", target_os = "linux")) {
+        return Err("Following the system accent is only available on Windows and Linux".to_string());
     }
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     let accent = if enabled {
-        Some(super::appearance::read_system_accent().ok_or("Windows accent colour is unavailable")?)
+        Some(super::appearance::read_system_accent().ok_or("The system accent colour is unavailable")?)
     } else {
         None
     };
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     let accent: Option<[u8; 3]> = None;
 
     let mut panel = state.lighting.lock().map_err(|_| "Lighting is unavailable")?;
@@ -58,7 +59,7 @@ pub(super) fn set_follow_accent(state: State<'_, AppState>, enabled: bool) -> Re
     Ok(lighting_state(&state))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn start(app: &tauri::AppHandle) {
     let app = app.clone();
     // A dedicated thread avoids WebView timer throttling in the tray.
@@ -93,7 +94,7 @@ pub(super) fn start(app: &tauri::AppHandle) {
         .expect("the accent lighting thread");
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub(super) fn start(_app: &tauri::AppHandle) {}
 
 #[cfg(test)]
