@@ -11,6 +11,7 @@
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-4B5563)
 ![Status](https://img.shields.io/badge/status-experimental-F59E0B)
 ![License](https://img.shields.io/badge/license-MIT-43A047)
+![Engineering Confidence: 5/10](https://img.shields.io/badge/Engineering%20Confidence-5%2F10-F9A825)
 
 </div>
 
@@ -54,6 +55,21 @@ Also included:
 > [!NOTE]
 > Rapid Trigger sensitivity is shown but not changed yet. Each write goes to a config that is not running, is read
 > back twice, and only then is the keyboard switched back to it.
+
+## 🧠 Engineering confidence
+
+**5/10 — AI-written, tested end to end on one keyboard**
+
+Most of OpenGG has been written with AI assistance, on top of a codebase inherited from other developers. The
+direction, the decisions and every hardware test are manual.
+
+The Apex Pro Gen 3 (2024) support is tested end to end on a real board: every write is checked byte for byte
+against captures of official GG and read back from the keyboard before it is used. Everything else is inherited
+and has never run on hardware here, which is why it sits behind the whitelist and unsafe mode.
+
+A tool that writes to a keyboard's on-board memory can leave a device in a state the official software has to
+repair. The score reflects the **engineering process, code ownership, verification depth and the risk of writing
+to hardware**, not simply whether the program works on the tested keyboard.
 
 ## 🛡️ Tested and inherited
 
