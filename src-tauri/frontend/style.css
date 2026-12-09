@@ -2882,18 +2882,17 @@ body:has(#page-oled.is-on):has(#oled-view-monitor:not([hidden])) #save-profile-f
     padding: 10px 12px;
     border-radius: var(--r-sm);
     background: var(--warn-wash);
-    border: 1px solid var(--warn-line);
+    border-left: 2px solid var(--warn-line);
     color: var(--warn);
     font-size: 12px;
-    font-weight: 600;
     line-height: 1.5
 }
 
 .confirm-dialog-warning svg {
     flex: none;
-    width: 18px;
-    height: 18px;
-    margin-top: 1px
+    width: 16px;
+    height: 16px;
+    margin-top: 2px
 }
 
 .confirm-dialog-items {
