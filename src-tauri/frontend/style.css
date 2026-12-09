@@ -2955,10 +2955,14 @@ body:has(#page-oled.is-on):has(#oled-view-monitor:not([hidden])) #save-profile-f
     margin-top: 8px
 }
 
-/* Unsafe mode, at the foot of the sidebar: red while it is on. */
+/* Unsafe mode, at the foot of the sidebar: a normal switch in a box like the device chip under it. */
 .unsafe-mode {
     justify-content: space-between;
-    padding: 0 2px
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--fill-edge);
+    border-radius: var(--r-sm);
+    background: var(--fill)
 }
 
 .unsafe-mode-text {
@@ -2991,19 +2995,8 @@ body:has(#page-oled.is-on):has(#oled-view-monitor:not([hidden])) #save-profile-f
     height: 12px
 }
 
-.unsafe-mode input:checked + .switch-track {
-    background: transparent;
-    border-color: var(--danger)
-}
-
 .unsafe-mode input:checked + .switch-track .switch-knob {
-    transform: translateX(14px);
-    background: var(--danger)
-}
-
-.unsafe-mode.is-on .unsafe-mode-title,
-.unsafe-mode.is-on .unsafe-mode-note {
-    color: var(--danger)
+    transform: translateX(14px)
 }
 
 .unsafe-mode input:focus-visible + .switch-track {

@@ -767,7 +767,7 @@ function drawSupport() {
     $("untested-unsafe").hidden = !state.unsafeMode;
     $("unsafe-mode").checked = state.unsafeMode;
     $("unsafe-mode-row").classList.toggle("is-on", state.unsafeMode);
-    $("unsafe-mode-note").textContent = state.unsafeMode ? "Untested support allowed" : "Tested devices only";
+    $("unsafe-mode-note").textContent = state.unsafeMode ? "Untested allowed" : "Tested only";
     $("who").textContent = state.keyboard || "no keyboard";
 }
 
