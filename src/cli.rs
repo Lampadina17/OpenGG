@@ -104,7 +104,11 @@ pub(crate) enum Commands {
 
     /// Open the window: lighting, OLED, system monitor and the key bindings of the Apex Pro 2024
     #[cfg(feature = "gui")]
-    Gui,
+    Gui {
+        /// Start hidden, with only the tray icon (the Linux login entry passes this)
+        #[arg(long)]
+        tray: bool,
+    },
 
     /// Start the GameSense server
     Server {
@@ -211,7 +215,7 @@ pub(crate) enum Commands {
         sid: String,
     },
 
-    /// Start the daemon with the session (Windows), or stop it doing so
+    /// Start OpenGG with the session (the daemon on Windows, the window in the tray on Linux), or stop it doing so
     Autostart {
         #[command(subcommand)]
         action: AutostartAction,
@@ -1400,13 +1404,13 @@ pub(crate) fn parse_key_name(name: &str) -> Option<KeyId> {
 
 #[derive(Subcommand)]
 pub(crate) enum AutostartAction {
-    /// Start the daemon at every login of this user
+    /// Start OpenGG at every login of this user: the daemon on Windows, the window in the tray on Linux
     Enable,
 
-    /// Stop starting the daemon at login
+    /// Stop starting OpenGG at login
     Disable,
 
-    /// Show whether the daemon starts at login, and what it runs
+    /// Show whether OpenGG starts at login, and what it runs
     Status,
 }
 

@@ -263,10 +263,12 @@ opengg autostart disable
 opengg autostart status
 ```
 
-Windows only in practice: writes or removes a per-user `Run` registry entry that starts
-`opengg daemon --hidden` at login. `enable` records the path of the executable that ran
-the command; re-run it after moving the binary. On non-Windows hosts the commands report
-that there is nothing to do.
+On Windows: writes or removes a per-user `Run` registry entry that starts
+`opengg daemon --hidden` at login. On Linux (builds with the window): writes or removes
+`~/.config/autostart/opengg.desktop`, which starts `opengg gui --tray`, the window in the
+tray; the daemon there is the systemd user unit, which the window enables. `enable`
+records the path of the executable that ran the command; re-run it after moving the
+binary. Other hosts report that there is nothing to do.
 
 ### `opengg server`
 

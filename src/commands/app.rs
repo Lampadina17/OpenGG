@@ -17,12 +17,15 @@ pub(crate) fn cmd_app() -> Result<()> {
     // one: it paints the lighting itself and leaves the screens to that daemon.
     let daemon_already_runs = crate::instance::daemon_is_running();
 
-    opengg::gui::run(if daemon_already_runs {
-        // No daemon of our own: the window talks to the keyboard directly.
-        None
-    } else {
-        // The daemon owns the lighting of the keyboard while it runs: the window
-        // tells it what to paint over this channel.
-        Some(spawn_in_thread())
-    })
+    opengg::gui::run(
+        if daemon_already_runs {
+            // No daemon of our own: the window talks to the keyboard directly.
+            None
+        } else {
+            // The daemon owns the lighting of the keyboard while it runs: the window
+            // tells it what to paint over this channel.
+            Some(spawn_in_thread())
+        },
+        opengg::gui::Launch::default(),
+    )
 }

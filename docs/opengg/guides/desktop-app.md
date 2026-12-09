@@ -10,13 +10,19 @@ compositor decides how the translucent background looks.
 | Command | What starts |
 |---------|-------------|
 | `opengg` on Windows | The app: window, tray icon and the daemon behind them. |
-| `opengg` elsewhere | Prints the help; there is no tray app mode. |
+| `opengg` elsewhere | Prints the help. |
 | `opengg gui` | The window. On Linux it enables and starts the `opengg.service` user unit and drives the keyboard through it; with no unit installed it runs the daemon in its own process. Elsewhere, the window alone. |
+| `opengg gui --tray` | The same, hidden: only the tray icon. The Linux login entry (`opengg autostart enable`) starts this. |
 | `opengg daemon` | The daemon alone, with no window. |
 
 Closing the Windows window does **not** stop the daemon or the tray icon. Quit from the
 tray menu. If the daemon is already running (for example from autostart), opening the
 window attaches to the existing device control instead of starting a second one.
+
+On Linux, closing the window hides it in the tray too (the tray needs an AppIndicator
+host: Ubuntu has one; plain GNOME needs the AppIndicator extension). There is one
+window per session: a second `opengg gui`, from the applications menu for instance,
+brings the open one forward and exits.
 
 The window needs a keyboard for most pages. Without one it still opens and reports
 "no keyboard".

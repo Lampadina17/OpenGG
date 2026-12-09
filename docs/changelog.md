@@ -16,6 +16,8 @@ with the GitHub workflows, so new entries are written by hand.
   (`POST /opengg/lighting`, native clients only, as the display control). The service keeps the choice and paints it
   again at login and when the keyboard comes back. With no unit installed the window runs the daemon in its own
   process, as the app does on Windows.
+- Linux: `opengg autostart enable` starts the window in the tray at login (`~/.config/autostart/opengg.desktop`,
+  `opengg gui --tray`), and a second `opengg gui` brings the open window forward instead of opening another one.
 - Linux: following the system accent on the keyboard. The accent comes from the desktop portal, or else from the
   colour the GTK theme is named after (GNOME 46 has no accent setting).
 

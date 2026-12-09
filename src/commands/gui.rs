@@ -3,14 +3,25 @@
 use opengg::Result;
 use opengg::devices::DeviceManager;
 
-pub(crate) fn cmd_gui(manager: &DeviceManager) -> Result<()> {
+pub(crate) fn cmd_gui(manager: &DeviceManager, tray: bool) -> Result<()> {
+    // One window per session: a second `opengg gui` brings the open one forward and stops.
+    #[cfg(target_os = "linux")]
+    let instance = match opengg::gui::single_instance::claim() {
+        opengg::gui::single_instance::Claim::Forwarded => return Ok(()),
+        opengg::gui::single_instance::Claim::Owned(listener) => listener,
+    };
     if manager
         .first_device_of_type(opengg::devices::DeviceType::Keyboard)
         .is_some()
     {
         crate::warn_if_gg_engine_running();
     }
-    opengg::gui::run(daemon())
+    let launch = opengg::gui::Launch {
+        tray,
+        #[cfg(target_os = "linux")]
+        instance,
+    };
+    opengg::gui::run(daemon(), launch)
 }
 
 /// On Linux the window drives the keyboard through the OpenGG service, which keeps the lighting and the OLED

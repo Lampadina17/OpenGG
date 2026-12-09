@@ -1,15 +1,21 @@
-//! The daemon at login, on Windows.
+//! OpenGG at login.
 //!
-//! The screen of a keyboard is fed by the daemon: the editor only draws a
-//! preview. This module puts the daemon in the per-user `Run` key of the
-//! registry, so a login starts it with no administrator right, nothing outside
-//! the account that enabled it, and no service to install.
+//! On Windows, the daemon: the screen of a keyboard is fed by the daemon, the
+//! editor only draws a preview. This module puts the daemon in the per-user
+//! `Run` key of the registry, so a login starts it with no administrator right,
+//! nothing outside the account that enabled it, and no service to install.
+//!
+//! On Linux the daemon is the systemd user service, which the window enables.
+//! The entry here starts the window in the tray (`gui --tray`), from an XDG
+//! autostart file in `~/.config/autostart`.
 //!
 //! The entry runs the executable that ran `autostart enable`, so it has to be
 //! written again if the binary moves. `autostart status` compares the two and
 //! says so.
 
-use opengg::{Error, Result};
+#[cfg(not(all(target_os = "linux", feature = "gui")))]
+use opengg::Error;
+use opengg::Result;
 
 use crate::cli::AutostartAction;
 
@@ -22,30 +28,44 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const VALUE_NAME: &str = "OpenGG";
 
 /// The command line the entry starts: this executable, the daemon, no window.
+#[cfg(not(all(target_os = "linux", feature = "gui")))]
 pub(crate) fn entry_command() -> Result<String> {
     let exe = std::env::current_exe()?;
     Ok(format!("\"{}\" daemon --hidden", exe.display()))
 }
+
+/// The command line the entry starts: this executable, the window, hidden in the tray.
+#[cfg(all(target_os = "linux", feature = "gui"))]
+pub(crate) fn entry_command() -> Result<String> {
+    opengg::gui::autostart::entry_command()
+}
+
+/// What the entry starts, in words.
+#[cfg(not(all(target_os = "linux", feature = "gui")))]
+const WHAT: &str = "The daemon";
+#[cfg(all(target_os = "linux", feature = "gui"))]
+const WHAT: &str = "The window, in the tray,";
 
 /// Implement `opengg autostart`.
 pub(crate) fn cmd(action: AutostartAction) -> Result<()> {
     match action {
         AutostartAction::Enable => {
             let command = enable()?;
-            println!("The daemon now starts with the session: {command}");
+            println!("{WHAT} now starts with the session: {command}");
+            #[cfg(not(all(target_os = "linux", feature = "gui")))]
             println!("It feeds the screens of the keyboards; the editor only previews.");
             println!("Remove it again with `opengg autostart disable`.");
         }
         AutostartAction::Disable => {
             if disable()? {
-                println!("The daemon no longer starts with the session.");
+                println!("{WHAT} no longer starts with the session.");
             } else {
                 println!("No autostart entry was there.");
             }
         }
         AutostartAction::Status => match status()? {
             Some(command) => {
-                println!("The daemon starts at login: {command}");
+                println!("{WHAT} starts at login: {command}");
                 if let Ok(current) = entry_command()
                     && current != command
                 {
@@ -53,7 +73,7 @@ pub(crate) fn cmd(action: AutostartAction) -> Result<()> {
                     println!("Run `opengg autostart enable` to point the entry here.");
                 }
             }
-            None => println!("The daemon does not start at login."),
+            None => println!("{WHAT} does not start at login."),
         },
     }
     Ok(())
@@ -203,21 +223,36 @@ fn status() -> Result<Option<String>> {
     Ok(Some(utf16_string(&buffer[..bytes as usize])))
 }
 
-#[cfg(not(windows))]
+#[cfg(all(target_os = "linux", feature = "gui"))]
+fn enable() -> Result<String> {
+    opengg::gui::autostart::enable()
+}
+
+#[cfg(all(target_os = "linux", feature = "gui"))]
+fn disable() -> Result<bool> {
+    opengg::gui::autostart::disable()
+}
+
+#[cfg(all(target_os = "linux", feature = "gui"))]
+fn status() -> Result<Option<String>> {
+    opengg::gui::autostart::status()
+}
+
+#[cfg(not(any(windows, all(target_os = "linux", feature = "gui"))))]
 fn enable() -> Result<String> {
     Err(Error::Other(
-        "the autostart entry is a Windows feature; this build cannot write one".to_string(),
+        "this build has no autostart entry (Windows, or Linux with the window)".to_string(),
     ))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, all(target_os = "linux", feature = "gui"))))]
 fn disable() -> Result<bool> {
     Err(Error::Other(
-        "the autostart entry is a Windows feature; this build cannot remove one".to_string(),
+        "this build has no autostart entry (Windows, or Linux with the window)".to_string(),
     ))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, all(target_os = "linux", feature = "gui"))))]
 fn status() -> Result<Option<String>> {
     Ok(None)
 }

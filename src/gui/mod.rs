@@ -18,7 +18,11 @@ pub mod lighting;
 mod blocking;
 
 #[cfg(target_os = "linux")]
+pub mod autostart;
+#[cfg(target_os = "linux")]
 pub mod service;
+#[cfg(target_os = "linux")]
+pub mod single_instance;
 
 mod system_monitor;
 pub mod tables;
@@ -877,11 +881,21 @@ fn show_window(app: &tauri::AppHandle) {
     }
 }
 
+/// How the window starts.
+#[derive(Default)]
+pub struct Launch {
+    /// Start hidden, with only the tray icon: the Linux login entry (`opengg gui --tray`).
+    pub tray: bool,
+    /// Linux: where a second `opengg gui` asks this window to come forward.
+    #[cfg(target_os = "linux")]
+    pub instance: Option<std::os::unix::net::UnixListener>,
+}
+
 /// Run the window.
 ///
 /// `daemon` is the channel to the daemon: the daemon owns the lighting while it runs, so the window tells it
 /// what to paint.
-pub fn run(daemon: Option<tokio::sync::mpsc::UnboundedSender<Lighting>>) -> crate::Result<()> {
+pub fn run(daemon: Option<tokio::sync::mpsc::UnboundedSender<Lighting>>, launch: Launch) -> crate::Result<()> {
     let manager = DeviceManager::new()?;
     let state = AppState::new(manager, daemon);
 
@@ -917,7 +931,15 @@ pub fn run(daemon: Option<tokio::sync::mpsc::UnboundedSender<Lighting>>) -> crat
 
     // The tray icon: the window hides itself, and the icon brings it back.
     builder = builder
-        .setup(|app| {
+        .setup(move |app| {
+            // The window is created hidden (`tauri.conf.json`), so a start in the tray shows nothing at all.
+            if !launch.tray {
+                show_window(app.handle());
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(listener) = launch.instance {
+                single_instance::listen(listener, app.handle().clone());
+            }
             accent_lighting::start(app.handle());
             restore_screen_choice(app.handle());
             use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -966,10 +988,12 @@ pub fn run(daemon: Option<tokio::sync::mpsc::UnboundedSender<Lighting>>) -> crat
         .build(tauri::generate_context!())
         .map_err(|e| crate::Error::Other(format!("the window could not be opened: {e}")))?;
     app.run(|app, event| {
-        if let tauri::RunEvent::Exit = event
-            && let Err(error) = display::reset_on_exit(&app.state::<AppState>())
-        {
-            tracing::warn!("Could not restore the keyboard display on exit: {error}");
+        if let tauri::RunEvent::Exit = event {
+            #[cfg(target_os = "linux")]
+            single_instance::release();
+            if let Err(error) = display::reset_on_exit(&app.state::<AppState>()) {
+                tracing::warn!("Could not restore the keyboard display on exit: {error}");
+            }
         }
     });
     Ok(())

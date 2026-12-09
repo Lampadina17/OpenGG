@@ -160,9 +160,9 @@ async fn main() -> Result<()> {
         }
 
         #[cfg(feature = "gui")]
-        Commands::Gui => {
+        Commands::Gui { tray } => {
             let manager = new_device_manager()?;
-            cmd_gui(&manager)?;
+            cmd_gui(&manager, tray)?;
         }
 
         Commands::Server { port } => {
