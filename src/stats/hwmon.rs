@@ -18,7 +18,7 @@ pub fn cpu_temperature_c() -> Option<f32> {
         if !CPU_HWMON_NAMES.contains(&name.as_str()) {
             continue;
         }
-        if let Some(temperature) = temperature_in(&hwmon) {
+        if let Some(temperature) = sensor_temperature(&hwmon) {
             return Some(temperature);
         }
     }
@@ -27,15 +27,20 @@ pub fn cpu_temperature_c() -> Option<f32> {
 
 /// First temperature of a hwmon directory, in degrees Celsius.
 pub fn temperature_in(hwmon_root: &Path) -> Option<f32> {
-    for hwmon in hwmon_dirs_under(hwmon_root) {
-        // The edge and junction sensors of the amdgpu driver both live here.
-        for candidate in ["temp1_input", "temp2_input"] {
-            if let Some(millidegrees) = read_number::<u64>(&hwmon.join(candidate)) {
-                return Some(millidegrees as f32 / 1000.0);
-            }
-        }
-    }
-    None
+    hwmon_dirs_under(hwmon_root)
+        .iter()
+        .find_map(|hwmon| sensor_temperature(hwmon))
+}
+
+/// First temperature of one hwmon node (`/sys/class/hwmon/hwmonN`), in degrees Celsius.
+///
+/// `temp1` is the package sensor on coretemp (`Package id 0`) and k10temp (`Tctl`); the edge and junction sensors
+/// of the amdgpu driver are `temp1` and `temp2`.
+fn sensor_temperature(hwmon: &Path) -> Option<f32> {
+    ["temp1_input", "temp2_input"]
+        .iter()
+        .find_map(|candidate| read_number::<u64>(&hwmon.join(candidate)))
+        .map(|millidegrees| millidegrees as f32 / 1000.0)
 }
 
 /// Every hwmon directory exposed by the kernel.

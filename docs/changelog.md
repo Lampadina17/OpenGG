@@ -11,6 +11,8 @@ with the GitHub workflows, so new entries are written by hand.
 
 ### Fixed
 
+- Linux: the CPU temperature reads the coretemp / k10temp sensor again; it always said `N/A`.
+- Linux: the build failed (`anyhow::bail!` in `main`, a dead `daemon_is_running`).
 - The `0x2D` actuation guess is gone: GG sends it to no keyboard. `opengg actuation` and the library refuse live
   actuation off the Apex Pro TKL 2022 (`0x1628`); the Apex Pro 2024 keeps its Keybind page.
 - OLED of the inherited keyboards per GG 125's specifications (`[EXPERIMENTAL]`, unsafe mode): the picture goes out

@@ -98,11 +98,6 @@ pub(crate) fn claim() -> Option<Claim> {
     Some(Claim {})
 }
 
-#[cfg(all(feature = "gui", not(windows)))]
-pub(crate) fn daemon_is_running() -> bool {
-    false
-}
-
 /// A NUL-terminated UTF-16 string for the wide API.
 #[cfg(windows)]
 fn wide(text: &str) -> Vec<u16> {

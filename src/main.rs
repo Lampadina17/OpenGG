@@ -221,7 +221,7 @@ async fn main() -> Result<()> {
             #[cfg(not(windows))]
             {
                 let _ = (action, sid);
-                anyhow::bail!("The CPU sensor task exists on Windows only");
+                return Err(Error::Other("The CPU sensor task exists on Windows only".to_string()));
             }
         }
 
