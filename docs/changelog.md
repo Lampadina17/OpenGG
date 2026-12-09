@@ -18,6 +18,10 @@ with the GitHub workflows, so new entries are written by hand.
   process, as the app does on Windows.
 - Linux: `opengg autostart enable` starts the window in the tray at login (`~/.config/autostart/opengg.desktop`,
   `opengg gui --tray`), and a second `opengg gui` brings the open window forward instead of opening another one.
+- A Settings page (the gear in the title bar): OpenGG at login (Linux), the state of the `opengg.service` user unit
+  with a Restart button (Linux), the theme (a three-position slider, in place of the title-bar button) and whether
+  the window takes the system accent, the GameSense port and
+  the System Monitor sampling interval, and the version and configuration path.
 - Linux: following the system accent on the keyboard. The accent comes from the desktop portal, or else from the
   colour the GTK theme is named after (GNOME 46 has no accent setting).
 
@@ -25,6 +29,7 @@ with the GitHub workflows, so new entries are written by hand.
 
 - Linux: the CPU temperature reads the coretemp / k10temp sensor again; it always said `N/A`.
 - Linux: the build failed (`anyhow::bail!` in `main`, a dead `daemon_is_running`).
+
 - The `0x2D` actuation guess is gone: GG sends it to no keyboard. `opengg actuation` and the library refuse live
   actuation off the Apex Pro TKL 2022 (`0x1628`); the Apex Pro 2024 keeps its Keybind page.
 - OLED of the inherited keyboards per GG 125's specifications (`[EXPERIMENTAL]`, unsafe mode): the picture goes out

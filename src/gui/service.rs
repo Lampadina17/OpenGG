@@ -145,3 +145,40 @@ fn forward(port: u16, mut incoming: UnboundedReceiver<Lighting>) {
         }
     }
 }
+
+/// The service as the Settings page shows it.
+#[derive(serde::Serialize)]
+pub(super) struct ServiceStatus {
+    /// The unit file is installed (the `.deb` puts it in `/usr/lib/systemd/user`).
+    installed: bool,
+    /// It starts at every login.
+    enabled: bool,
+    /// It runs now.
+    active: bool,
+    /// The daemon on the port takes the window's lighting.
+    ready: bool,
+}
+
+pub(super) fn status(port: u16) -> ServiceStatus {
+    ServiceStatus {
+        installed: systemctl(&["cat", UNIT]),
+        enabled: systemctl(&["is-enabled", "--quiet", UNIT]),
+        active: systemctl(&["is-active", "--quiet", UNIT]),
+        ready: matches!(probe(port), Probe::Ready),
+    }
+}
+
+/// Restart the service (enabling it too) and wait for its port. A window linked to it keeps its link: every
+/// request opens a connection of its own.
+pub(super) fn restart(port: u16) -> Result<(), String> {
+    if !systemctl(&["cat", UNIT]) {
+        return Err("The OpenGG service is not installed: install the .deb package".to_string());
+    }
+    if !systemctl(&["enable", UNIT]) || !systemctl(&["restart", UNIT]) {
+        return Err("systemctl could not restart the OpenGG service".to_string());
+    }
+    if !wait_ready(port) {
+        return Err("The OpenGG service restarted but does not answer: see `journalctl --user -u opengg`".to_string());
+    }
+    Ok(())
+}

@@ -21,6 +21,7 @@ mod blocking;
 pub mod autostart;
 #[cfg(target_os = "linux")]
 pub mod service;
+mod settings;
 #[cfg(target_os = "linux")]
 pub mod single_instance;
 
@@ -927,6 +928,10 @@ pub fn run(daemon: Option<tokio::sync::mpsc::UnboundedSender<Lighting>>, launch:
             keymap::keymap_read,
             keymap::keymap_write,
             keymap::keymap_switch,
+            settings::settings_state,
+            settings::set_autostart,
+            settings::restart_service,
+            settings::set_daemon_settings,
         ]);
 
     // The tray icon: the window hides itself, and the icon brings it back.

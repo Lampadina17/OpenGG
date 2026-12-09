@@ -637,6 +637,7 @@ function showPage(page) {
         rgb: "Lighting",
         keybind: "Keyboard",
         oled: "OLED",
+        settings: "Settings",
     };
     $("page-title").textContent = headings[page];
     document.querySelector(".content").scrollTop = 0;
@@ -654,6 +655,7 @@ function showPage(page) {
     if (page === "oled") {
         loadOled();
     }
+    if (page === "settings") void loadSettings();
 }
 
 function say(text, detail = "") {
@@ -886,7 +888,115 @@ document.querySelectorAll(".tab").forEach((tab) => {
     tab.onclick = () => navigate(tab.dataset.page);
 });
 
-Theme.start({window, document, invoke});
+const theme = Theme.start({window, document, invoke});
+
+/* Settings: the app's own preferences, not a device's. */
+
+function showSettingsError(reason) {
+    $("settings-error").textContent = reason ? String(reason) : "";
+    $("settings-error").hidden = !reason;
+}
+
+function drawSettings(settings) {
+    drawThemeChoice();
+    $("settings-window-accent").checked = theme.windowAccent();
+    $("settings-version").textContent = settings.version;
+    $("settings-config").textContent = settings.config_path || "unknown";
+    $("settings-port").value = settings.gamesense_port;
+    $("settings-poll").value = settings.poll_interval_secs;
+
+    // Startup: Linux writes the login entry; on Windows it is `opengg autostart enable`.
+    $("settings-startup").hidden = settings.autostart === null;
+    $("settings-autostart").checked = !!settings.autostart;
+    $("settings-autostart-note").textContent = settings.autostart_stale
+        ? `It starts another copy of OpenGG (${settings.autostart_command}): turn it off and on to start this one.`
+        : "The window starts hidden, in the tray.";
+
+    // The service: Linux only.
+    const service = settings.service;
+    $("settings-service").hidden = !service;
+    if (service) {
+        let label;
+        let text;
+        let ok = false;
+        if (!service.installed) {
+            label = "Not installed";
+            text = settings.linked
+                ? "No service is installed: the daemon runs inside this window and stops with it. Install the .deb package for one that keeps running."
+                : "No service is installed and no daemon runs: the window paints the keyboard itself.";
+        } else if (service.ready) {
+            label = "Running";
+            ok = true;
+            text = service.enabled
+                ? "It drives the lighting and the OLED, keeps your choices and paints them again at login and when the keyboard comes back."
+                : "It runs now but does not start at login: Restart enables it.";
+        } else if (service.active) {
+            label = "Outdated";
+            text = "It runs an older OpenGG that does not take the window's lighting: Restart runs the installed one.";
+        } else {
+            label = "Stopped";
+            text = "It is not running: Restart starts it and enables it at login.";
+        }
+        $("settings-service").dataset.state = ok ? "ok" : "warn";
+        $("settings-service-state").textContent = label;
+        $("settings-service-text").textContent = text;
+        $("settings-service-restart").hidden = !service.installed;
+    }
+}
+
+async function loadSettings() {
+    try {
+        drawSettings(await invoke("settings_state"));
+        showSettingsError(null);
+    } catch (reason) {
+        showSettingsError(reason);
+    }
+}
+
+async function settingsAction(button, call, done) {
+    button.disabled = true;
+    try {
+        drawSettings(await call());
+        showSettingsError(null);
+        if (done) say(done);
+    } catch (reason) {
+        showSettingsError(reason);
+        await loadSettings();
+    } finally {
+        button.disabled = false;
+    }
+}
+
+$("open-settings").onclick = () => navigate(state.page === "settings" ? "devices" : "settings");
+// The theme slider: three positions, the thumb under the one chosen.
+function drawThemeChoice() {
+    const choice = theme.theme();
+    $("settings-theme").dataset.value = choice;
+    document.querySelectorAll('input[name="settings-theme"]').forEach((input) => {
+        input.checked = input.value === choice;
+    });
+}
+document.querySelectorAll('input[name="settings-theme"]').forEach((input) => {
+    input.onchange = () => {
+        theme.setTheme(input.value);
+        drawThemeChoice();
+    };
+});
+drawThemeChoice();
+$("settings-window-accent").onchange = () => theme.setWindowAccent($("settings-window-accent").checked);
+$("settings-autostart").onchange = () => {
+    const on = $("settings-autostart").checked;
+    return settingsAction($("settings-autostart"), () => invoke("set_autostart", {on}),
+        on ? "OpenGG starts at login" : "OpenGG no longer starts at login");
+};
+$("settings-service-restart").onclick = () => {
+    $("settings-service-state").textContent = "Restarting…";
+    return settingsAction($("settings-service-restart"), () => invoke("restart_service"), "The OpenGG service restarted");
+};
+$("settings-daemon-save").onclick = () => settingsAction($("settings-daemon-save"), () => invoke("set_daemon_settings", {
+    gamesensePort: parseInt($("settings-port").value, 10),
+    pollIntervalSecs: parseInt($("settings-poll").value, 10),
+}), "Saved: restart the service to apply");
 
 $("speed").oninput = applyLighting;
 $("brightness").oninput = applyLighting;

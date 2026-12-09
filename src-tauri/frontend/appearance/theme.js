@@ -1,11 +1,6 @@
 /* Theme preference and system accent are independent of the device editor. */
 const Theme = (() => {
     const themes = ["auto", "light", "dark"];
-    const marks = {
-        auto: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
-        light: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>',
-        dark: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg>',
-    };
 
     function luminance(rgb) {
         const linear = rgb.map((channel) => {
@@ -44,7 +39,6 @@ const Theme = (() => {
 
     function start({window, document, invoke}) {
         const root = document.documentElement;
-        const button = document.getElementById("theme");
         const systemTheme = window.matchMedia("(prefers-color-scheme: light)");
         let theme = "auto";
         let accentRevision = 0;
@@ -56,13 +50,17 @@ const Theme = (() => {
             // Storage can be unavailable in a restricted WebView.
         }
         if (!themes.includes(theme)) theme = "auto";
+        // The window takes the system accent unless the user turned that off in Settings.
+        let useAccent = true;
+        try {
+            useAccent = window.localStorage.getItem("opengg-window-accent") !== "off";
+        } catch {
+            // As for the theme.
+        }
 
         function apply() {
             root.dataset.theme = theme === "auto" ? (systemTheme.matches ? "light" : "dark") : theme;
             applyAccent();
-            button.innerHTML = marks[theme];
-            button.title = theme === "auto" ? "The theme of the system" : theme === "light" ? "Light" : "Dark";
-            button.setAttribute("aria-label", `Theme: ${button.title}. Change theme`);
             try {
                 window.localStorage.setItem("opengg-theme", theme);
             } catch {
@@ -71,7 +69,11 @@ const Theme = (() => {
         }
 
         function applyAccent() {
-            if (!systemAccent) {
+            // Off: OpenGG's own blue, not the WebView's AccentColor either.
+            if (!useAccent) root.style.setProperty("--system-accent", "#4285d4");
+            else if (systemAccent) root.style.setProperty("--system-accent", hex(systemAccent));
+            else root.style.removeProperty("--system-accent");
+            if (!systemAccent || !useAccent) {
                 root.style.removeProperty("--accent");
                 root.style.removeProperty("--accent-hi");
                 return;
@@ -89,16 +91,13 @@ const Theme = (() => {
                 if (revision !== accentRevision) return;
                 if (Array.isArray(color) && color.length === 3 && color.every((channel) => Number.isInteger(channel) && channel >= 0 && channel <= 255)) {
                     systemAccent = color;
-                    root.style.setProperty("--system-accent", hex(color));
                 } else {
                     systemAccent = null;
-                    root.style.removeProperty("--system-accent");
                 }
                 applyAccent();
             } catch (error) {
                 if (revision !== accentRevision) return;
                 systemAccent = null;
-                root.style.removeProperty("--system-accent");
                 applyAccent();
                 console.warn("System accent unavailable:", error);
             }
@@ -108,12 +107,28 @@ const Theme = (() => {
         systemTheme.addEventListener("change", () => {
             if (theme === "auto") apply();
         });
-        button.onclick = () => {
-            theme = themes[(themes.indexOf(theme) + 1) % themes.length];
-            apply();
-        };
         void refreshAccent();
         window.addEventListener("focus", refreshAccent);
+
+        // The Settings page drives the theme and the accent of the window.
+        return {
+            theme: () => theme,
+            setTheme(next) {
+                if (!themes.includes(next)) return;
+                theme = next;
+                apply();
+            },
+            windowAccent: () => useAccent,
+            setWindowAccent(on) {
+                useAccent = !!on;
+                try {
+                    window.localStorage.setItem("opengg-window-accent", useAccent ? "on" : "off");
+                } catch {
+                    // The choice remains active for this session.
+                }
+                applyAccent();
+            },
+        };
     }
 
     return {start};

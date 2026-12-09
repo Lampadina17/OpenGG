@@ -12,7 +12,7 @@
     <div class="titlebar" data-tauri-drag-region>
         <span class="titlebar-brand" data-tauri-drag-region>OpenGG</span>
         <div class="window-controls">
-            <button type="button" id="theme" class="titlebar-theme" title="The theme of the system">&#9686;</button>
+            <button type="button" id="open-settings" class="titlebar-icon" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
             <button type="button" id="window-minimize" aria-label="Minimize window" title="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" /></svg></button>
             <button type="button" id="window-maximize" aria-label="Maximize or restore window" title="Maximize or restore"><svg viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9" /></svg></button>
             <button type="button" id="window-close" aria-label="Close window" title="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" /></svg></button>
@@ -112,6 +112,134 @@
                 <section class="page is-on" id="page-devices" role="tabpanel">
                     <div class="device-grid" id="device-grid"></div>
                     <p class="lead" id="device-empty" hidden>No SteelSeries device is connected.</p>
+                </section>
+
+                <!-- The settings of the app, not of a device: one column of groups, each a list of rows with the
+                     name on the left and the control on the right. -->
+                <section class="page" id="page-settings" role="tabpanel">
+                    <div class="settings">
+                        <section class="settings-group" id="settings-startup">
+                            <h2>Startup</h2>
+                            <div class="settings-card">
+                                <label class="settings-item">
+                                    <span class="settings-label">
+                                        <strong>Start OpenGG at login</strong>
+                                        <small id="settings-autostart-note">The window starts hidden, in the tray.</small>
+                                    </span>
+                                    <span class="switch">
+                                        <input type="checkbox" id="settings-autostart" />
+                                        <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+                                    </span>
+                                </label>
+                            </div>
+                        </section>
+
+                        <section class="settings-group" id="settings-service">
+                            <h2>OpenGG service</h2>
+                            <div class="settings-card">
+                                <div class="settings-item">
+                                    <span class="settings-label">
+                                        <strong id="settings-service-state"></strong>
+                                        <small id="settings-service-text"></small>
+                                    </span>
+                                    <button class="button" type="button" id="settings-service-restart">Restart</button>
+                                </div>
+                            </div>
+                        </section>
+
+                        <section class="settings-group">
+                            <h2>Appearance</h2>
+                            <div class="settings-card">
+                                <div class="settings-item">
+                                    <span class="settings-label"><strong id="settings-theme-label">Theme</strong></span>
+                                    <!-- Three positions; the thumb slides under the one chosen. -->
+                                    <div class="segmented" id="settings-theme" role="radiogroup"
+                                        aria-labelledby="settings-theme-label">
+                                        <span class="segmented-thumb" aria-hidden="true"></span>
+                                        <label>
+                                            <input type="radio" name="settings-theme" value="auto" />
+                                            <span class="segmented-option"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>System</span>
+                                        </label>
+                                        <label>
+                                            <input type="radio" name="settings-theme" value="light" />
+                                            <span class="segmented-option"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>Light</span>
+                                        </label>
+                                        <label>
+                                            <input type="radio" name="settings-theme" value="dark" />
+                                            <span class="segmented-option"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg>Dark</span>
+                                        </label>
+                                    </div>
+                                </div>
+                                <label class="settings-item">
+                                    <span class="settings-label">
+                                        <strong>Use the system accent in the window</strong>
+                                        <small>When off, OpenGG uses its own blue.</small>
+                                    </span>
+                                    <span class="switch">
+                                        <input type="checkbox" id="settings-window-accent" />
+                                        <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+                                    </span>
+                                </label>
+                            </div>
+                        </section>
+
+                        <section class="settings-group">
+                            <h2>Daemon</h2>
+                            <div class="settings-card">
+                                <label class="settings-item">
+                                    <span class="settings-label">
+                                        <strong>GameSense port</strong>
+                                        <small>Change it only if another program holds 27301, then reopen the window.</small>
+                                    </span>
+                                    <input class="settings-number" type="number" id="settings-port" min="1024" max="65535" />
+                                </label>
+                                <label class="settings-item">
+                                    <span class="settings-label">
+                                        <strong>System Monitor sampling</strong>
+                                        <small>Seconds between two readings of the machine.</small>
+                                    </span>
+                                    <input class="settings-number" type="number" id="settings-poll" min="1" max="60" />
+                                </label>
+                                <div class="settings-item settings-actions">
+                                    <small>The daemon reads these when it starts: save, then restart the service.</small>
+                                    <button class="button" type="button" id="settings-daemon-save">Save</button>
+                                </div>
+                            </div>
+                        </section>
+
+                        <section class="settings-group">
+                            <h2>Unsafe mode</h2>
+                            <div class="settings-card">
+                                <div class="settings-item">
+                                    <span class="settings-label">
+                                        <small>The switch sits in the bar of a keyboard's pages. Off, OpenGG drives only
+                                            what is tested on hardware. On, it also drives the support it inherited for
+                                            other devices, never tested here; persistent writes still ask first.</small>
+                                    </span>
+                                </div>
+                            </div>
+                        </section>
+
+                        <section class="settings-group">
+                            <h2>About</h2>
+                            <div class="settings-card">
+                                <div class="settings-item">
+                                    <span class="settings-label"><strong>Version</strong></span>
+                                    <span class="settings-value" id="settings-version"></span>
+                                </div>
+                                <div class="settings-item">
+                                    <span class="settings-label"><strong>Configuration</strong></span>
+                                    <span class="settings-value mono" id="settings-config"></span>
+                                </div>
+                                <div class="settings-item">
+                                    <span class="settings-label"><strong>Source</strong></span>
+                                    <span class="settings-value mono">github.com/Ven0m0/steelseriesgg-rs</span>
+                                </div>
+                            </div>
+                        </section>
+
+                        <p class="settings-error" id="settings-error" role="alert" hidden></p>
+                    </div>
                 </section>
 
                 <!-- The lighting of the keyboard. -->

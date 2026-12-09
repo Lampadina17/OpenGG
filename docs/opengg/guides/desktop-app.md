@@ -206,10 +206,19 @@ you pick a mode or a picture for it with that keyboard selected. Each keyboard g
 uses for it (row by row on the 2019 boards, the `0x1628` and the wireless 2023 TKL; column by column on the 2024
 models).
 
-## Theme
+## Settings page
 
-The title-bar button cycles the appearance. The choice is kept by the frontend, not in
-`config.toml`.
+The gear in the title bar opens the app's own settings; the gear again, or Back, returns
+to Devices.
+
+| Panel | What it does |
+|-------|--------------|
+| Startup | Linux: starts the window in the tray at login (`~/.config/autostart/opengg.desktop`, as `opengg autostart enable`). Hidden on Windows, where `opengg autostart` starts the daemon. |
+| OpenGG service | Linux: whether the `opengg.service` user unit is installed, running, enabled and recent enough to take the window's lighting; Restart enables and restarts it. |
+| Appearance | The theme, a slider of three positions (System, Light, Dark), and whether the window takes the system accent. Kept by the frontend, not in `config.toml`. |
+| Daemon | The GameSense port and the System Monitor sampling interval, saved in `config.toml`. The daemon reads them when it starts: restart the service, and reopen the window after a port change. |
+| Unsafe mode | What the switch in a keyboard's bar does. |
+| About | The version and the path of `config.toml`. |
 
 ## What the window does not do
 
