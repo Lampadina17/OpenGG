@@ -482,6 +482,7 @@
                 button.style.top = `${row.y / height * 100}%`;
                 button.style.width = `calc(${key.w / width * 100}% - 2px)`;
                 button.style.height = `calc(${key.h / height * 100}% - 2px)`;
+                Object.assign(button.dataset, {x, y: row.y, w: key.w, h: key.h});
                 let klass = "board-key";
                 const cap = document.createElement("span");
                 cap.textContent = label;
@@ -508,6 +509,37 @@
             }
         }
         box.appendChild(grid);
+        grid.dataset.units = String(width);
+        observeBoard(grid);
+        placeKeys(grid);
+    }
+
+    /* Whole-pixel key positions: with percentages, each edge was rounded on its own and the 2 px gaps came out
+       uneven (between 5 and 6, for one). Both edges of a key are rounded from the same grid, so neighbours always
+       sit 2 px apart. Runs again when the board is resized. */
+    function placeKeys(grid) {
+        const unit = grid.clientWidth / Number(grid.dataset.units);
+        if (!unit) return;
+        for (const key of grid.querySelectorAll(".board-key")) {
+            const x = Number(key.dataset.x), y = Number(key.dataset.y);
+            const left = Math.round(x * unit), top = Math.round(y * unit);
+            const right = Math.round((x + Number(key.dataset.w)) * unit);
+            const bottom = Math.round((y + Number(key.dataset.h)) * unit);
+            key.style.left = `${left}px`;
+            key.style.top = `${top}px`;
+            key.style.width = `${right - left - 2}px`;
+            key.style.height = `${bottom - top - 2}px`;
+        }
+    }
+
+    /* Watch only the board on screen; created on first use (a function, so it is there before any draw). */
+    function observeBoard(grid) {
+        if (typeof ResizeObserver === "undefined") return;
+        observeBoard.watcher ??= new ResizeObserver((entries) => {
+            for (const entry of entries) placeKeys(entry.target);
+        });
+        observeBoard.watcher.disconnect();
+        observeBoard.watcher.observe(grid);
     }
 
     /* A key of the board on a read-only tab: what that tab says about it. */
@@ -518,6 +550,7 @@
         button.style.top = `${y / height * 100}%`;
         button.style.width = `calc(${key.w / width * 100}% - 2px)`;
         button.style.height = `calc(${key.h / height * 100}% - 2px)`;
+        Object.assign(button.dataset, {x, y, w: key.w, h: key.h});
         const cap = document.createElement("span");
         cap.textContent = label;
         button.appendChild(cap);

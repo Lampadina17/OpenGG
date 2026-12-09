@@ -266,7 +266,7 @@ button {
     flex-direction: column;
     align-items: stretch;
     gap: 0;
-    padding: 14px 10px;
+    padding: 10px 8px;
     border: 1px solid var(--edge);
     border-radius: var(--r-sidebar);
     background: var(--surface-nav);
@@ -277,8 +277,8 @@ button {
     order: 0;
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 0 10px
+    gap: 10px;
+    padding: 2px 6px
 }
 
 /* The mark of OpenGG: the artwork is a mask, so it wears the colour of the
@@ -314,8 +314,8 @@ button {
     order: 2;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    margin-top: 28px;
+    gap: 3px;
+    margin-top: 16px;
     padding: 0;
     background: none;
     border: 0
@@ -324,10 +324,10 @@ button {
 .tab {
     display: flex;
     align-items: center;
-    gap: 13px;
+    gap: 10px;
     text-align: left;
     width: 100%;
-    padding: 11px 12px;
+    padding: 8px 10px;
     border: 1px solid transparent;
     border-radius: var(--r-sm);
     background: transparent;
@@ -369,7 +369,7 @@ button {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 12px 4px 0;
+    padding: 10px 0 0;
     border-top: 1px solid var(--edge-soft)
 }
 
