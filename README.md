@@ -1,46 +1,73 @@
+<div align="center">
+
+<img src="docs/images/opengg-mark.svg" alt="OpenGG" width="120">
+
 # OpenGG
 
-OpenGG is an open-source replacement for SteelSeries GG on **Windows and Linux**. It
-drives SteelSeries keyboards, headsets and mice directly over HID, and it ships both a
-command line and a desktop window built with Tauri 2.
+**An open-source replacement for SteelSeries GG, on Windows and Linux.**
 
-The binary is called `opengg`. There is no telemetry, no account and no background
-service installed by the program: the daemon is a normal process you start, or add to
-your login with `opengg autostart enable` on Windows.
+![Rust](https://img.shields.io/badge/Rust-1.97%2B-CE422B?logo=rust&logoColor=white)
+![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-4B5563)
+![Status](https://img.shields.io/badge/status-experimental-F59E0B)
+![License](https://img.shields.io/badge/license-MIT-43A047)
+
+</div>
+
+---
+
+## 📃 Description
+
+**OpenGG** drives SteelSeries keyboards, headsets and mice directly over HID, with no account, no telemetry and no
+cloud. It ships a **desktop window** built with Tauri 2 and a full **command line**, both from one binary: `opengg`.
+
+Nothing runs in the background unless you ask for it: the daemon is a normal process you start, or add to your login
+with `opengg autostart enable` on Windows.
 
 > [!WARNING]
 > **Experimental software.** One keyboard is tested end to end; the rest is not. A wrong write can leave a device
 > in a state the official software has to repair, so keep SteelSeries GG installed. Read
 > [supported devices](docs/opengg/reference/supported-devices.md) before writing anything to a keyboard.
 
-## What is tested
+## ⚡ Features
 
-The reference keyboard is the **Apex Pro Gen 3 (2024, `0x1640`, firmware 4.16.8)**. On it, everything below is
-tested on hardware, and every on-board change is checked byte for byte against what official GG writes:
+Tested end to end on the reference keyboard, the **Apex Pro Gen 3 (2024, `0x1640`, firmware 4.16.8)**:
 
-| Area | What you can do |
-|------|-----------------|
-| Key bindings | Remap any normal key, per config |
-| META bindings | Bind a key or a media key to META + key |
-| Actuation | Set each key's actuation point, 0.1–4.0 mm, or every key at once |
-| Dual actuation | Make a key also send a key or a media key when pressed deeper, and set where |
-| Configs | Read the five on-board configs and switch between them |
-| Lighting | Effects, brightness and per-key colours |
-| OLED | System Monitor screens (CPU, GPU, RAM, temperatures) and your own images |
-| Backup | Save the five configs to disk |
+* ✅ **Key bindings**: remap any normal key, per config
+* ✅ **META bindings**: bind a key or a media key to META + key
+* ✅ **Actuation**: each key's actuation point, 0.1–4.0 mm, or every key at once
+* ✅ **Dual actuation**: a second key or media key when pressed deeper, and where
+* ✅ **Rapid Trigger** on or off per key
+* ✅ **Configs**: read the five on-board configs and switch between them
+* ✅ **Lighting**: effects, brightness and per-key colours
+* ✅ **OLED**: System Monitor screens (CPU, GPU, RAM, temperatures) and your own images
+* ✅ **Backup** of the five configs to disk
 
-Rapid Trigger on/off is written. Not yet: its sensitivity (shown, not changed).
+Also included:
 
-Writing is on in every build, for this model only. Each write goes to a config that is not running, is read back
-twice, and only then is the keyboard switched back to it. OpenGG works from a whitelist of devices tested end to end; today it holds this keyboard only. Every other
+* ✅ **GameSense server** on port `27301`
+* ✅ **System monitor** with CPU, GPU, RAM and temperatures
+* ✅ **Light and dark themes** that follow the system accent colour
+* ⚠️ **Linux key remapper** (`remap` feature, never run on hardware)
+* ⚠️ **Audio mixer** on Linux (`audio`) and a **Sonar client** (`sonar`)
+
+> [!NOTE]
+> Rapid Trigger sensitivity is shown but not changed yet. Each write goes to a config that is not running, is read
+> back twice, and only then is the keyboard switched back to it.
+
+## 🛡️ Tested and inherited
+
+OpenGG works from a **whitelist** of devices tested end to end; today it holds the Apex Pro Gen 3 only. Every other
 keyboard gets the lighting only: in the window its Keybind tab is greyed out, its OLED tab too unless unsafe mode
-is on, and a banner says why.
-Headsets and mice are not on the whitelist. Unsafe mode (sidebar switch) unlocks the untested support inherited for
-keyboards with a class of their own, the Nova-table headsets and the Modern and Rival 600 mice. Adding a model means testing it end to end, as this one was.
+is on, and a banner says why. Headsets and mice are not on the whitelist.
 
-## Keyboards
+**Unsafe mode** (the switch in the sidebar) unlocks the untested support inherited for the other keyboards, the
+Nova-table headsets and the Modern and Rival 600 mice. Adding a model to the whitelist means testing it end to end,
+as the Apex Pro Gen 3 was.
 
-**Tested** works without any switch. **Inherited** is support other developers wrote, brought in line with the
+## ⌨️ Keyboards
+
+✅ **Tested** works without any switch. 🧪 **Inherited** is support other developers wrote, brought in line with the
 device specifications that ship with official GG (GG 125, 2026-12-09), but not tested on hardware here: it is
 `[EXPERIMENTAL]`. On an inherited keyboard the lighting is always on; everything else needs **unsafe mode** (the
 switch in the window's sidebar, or `unsafe_mode` in `config.toml`), and its OLED is driven only after you pick an
@@ -48,42 +75,41 @@ OLED mode for it.
 
 | Keyboard | Product ID | Lighting | OLED | Other | Status |
 |----------|------------|----------|------|-------|--------|
-| **Apex Pro Gen 3 (2024)** | `1640` | ✅ | ✅ | Key bindings, META, actuation, dual actuation, Rapid Trigger, configs, backup | **Tested** end to end |
-| Apex Pro (2019) | `1610` | ✅ | ✅ | — | Inherited |
-| Apex 7 | `1612` | ✅ | ✅ | On-board profile read, write and deploy (tested earlier on hardware) | Inherited |
-| Apex Pro TKL | `1614` | ✅ | ✅ | — | Inherited (lighting tested by another project) |
-| Apex 7 TKL | `1618` | ✅ | ✅ | — | Inherited |
-| Apex 5 | `161C` | ✅ | ✅ | — | Inherited |
-| Apex 5 (2024) | `1650` | ✅ | ✅ | — | Inherited |
-| Apex 7 (2024) | `1652` | ✅ | ✅ | — | Inherited |
-| Apex Pro TKL (2023) | `1628` | ✅ | ✅ | Live actuation, device info, macros, profile read (command line only) | Inherited (lighting replayed on hardware here, the rest tested by another project) |
-| Apex Pro TKL Gen 3, Cyberpunk, Steel | `1642`, `1660`, `1662` | ✅ | ✅ | — | Inherited |
-| Apex Pro TKL Wireless (2023) | `1630` receiver, `1632` cable | ✅ | ✅ | — | Inherited |
-| Apex Pro TKL Wireless Gen 3 | `1644` receiver, `1646` cable | ✅ | ✅ | — | Inherited |
-| Apex Pro Mini, Apex Pro Mini Gen 3, Apex 9 Mini | `161E`, `1648`, `1620` | ✅ US layout | No screen | — | Inherited |
-| Apex Pro Mini Wireless | `1624` receiver, `1626` cable | ✅ US layout | No screen | — | Inherited |
-| Apex 9 TKL | `1634` | ✅ | No screen | — | Inherited |
-| Apex 3, Apex 150 | `161A`, `1616` | ✅ 10 zones | No screen | — | Inherited |
-| Apex 3 TKL | `1622` | ✅ 8 zones | No screen | — | Inherited |
-| Apex M750 | `0616` | ✅ one colour | No screen | — | Inherited |
+| **Apex Pro Gen 3 (2024)** | `1640` | ✅ | ✅ | Key bindings, META, actuation, dual actuation, Rapid Trigger, configs, backup | ✅ **Tested** end to end |
+| Apex Pro (2019) | `1610` | ✅ | ✅ | — | 🧪 Inherited |
+| Apex 7 | `1612` | ✅ | ✅ | On-board profile read, write and deploy (tested earlier on hardware) | 🧪 Inherited |
+| Apex Pro TKL | `1614` | ✅ | ✅ | — | 🧪 Inherited (lighting tested by another project) |
+| Apex 7 TKL | `1618` | ✅ | ✅ | — | 🧪 Inherited |
+| Apex 5 | `161C` | ✅ | ✅ | — | 🧪 Inherited |
+| Apex 5 (2024) | `1650` | ✅ | ✅ | — | 🧪 Inherited |
+| Apex 7 (2024) | `1652` | ✅ | ✅ | — | 🧪 Inherited |
+| Apex Pro TKL (2023) | `1628` | ✅ | ✅ | Live actuation, device info, macros, profile read (command line only) | 🧪 Inherited (lighting replayed on hardware here, the rest tested by another project) |
+| Apex Pro TKL Gen 3, Cyberpunk, Steel | `1642`, `1660`, `1662` | ✅ | ✅ | — | 🧪 Inherited |
+| Apex Pro TKL Wireless (2023) | `1630` receiver, `1632` cable | ✅ | ✅ | — | 🧪 Inherited |
+| Apex Pro TKL Wireless Gen 3 | `1644` receiver, `1646` cable | ✅ | ✅ | — | 🧪 Inherited |
+| Apex Pro Mini, Apex Pro Mini Gen 3, Apex 9 Mini | `161E`, `1648`, `1620` | ✅ US layout | — | — | 🧪 Inherited |
+| Apex Pro Mini Wireless | `1624` receiver, `1626` cable | ✅ US layout | — | — | 🧪 Inherited |
+| Apex 9 TKL | `1634` | ✅ | — | — | 🧪 Inherited |
+| Apex 3, Apex 150 | `161A`, `1616` | ✅ 10 zones | — | — | 🧪 Inherited |
+| Apex 3 TKL | `1622` | ✅ 8 zones | — | — | 🧪 Inherited |
+| Apex M750 | `0616` | ✅ one colour | — | — | 🧪 Inherited |
 
 A keyboard not in this table is not driven.
 
-## Other devices
+## 🎧 Headsets and mice
 
 | Devices | What OpenGG does | Status |
 |---------|------------------|--------|
-| Aerox 3/5/9, Prime Mini, Prime Wireless, Rival 3 Gen 2, Rival 5 | DPI, polling rate, colour and battery, matching GG (command line) | Inherited |
-| Rival 600 | DPI, polling rate, colour and a save to the mouse, from rivalcfg (command line) | Inherited |
-| Arctis Nova 4, Nova 5 / Nova 3 Wireless, Nova 7, Nova Pro, Arctis 7+ | Sidetone, mic volume, auto-off and status from GG's specifications (command line) | Inherited |
+| Aerox 3/5/9, Prime Mini, Prime Wireless, Rival 3 Gen 2, Rival 5 | DPI, polling rate, colour and battery, matching GG (command line) | 🧪 Inherited |
+| Rival 600 | DPI, polling rate, colour and a save to the mouse, from rivalcfg (command line) | 🧪 Inherited |
+| Arctis Nova 4, Nova 5 / Nova 3 Wireless, Nova 7, Nova Pro, Arctis 7+ | Sidetone, mic volume, auto-off and status from GG's specifications (command line) | 🧪 Inherited |
 
 The per-device detail is in [supported devices](docs/opengg/reference/supported-devices.md); the per-command
 evidence in [protocol status](docs/opengg/reference/protocol-status.md).
 
-Also included: a GameSense server on port `27301`, a Linux key remapper (`remap` feature, never run on hardware),
-an audio mixer on Linux (`audio`) and a Sonar client (`sonar`). macOS is not supported.
+macOS is not supported.
 
-## Install
+## 📦 Installation
 
 Prebuilt packages are produced by the Tauri bundler and are **unsigned**. Windows has a
 per-user NSIS installer and a per-machine MSI; Linux has a `.deb` and an AppImage, plus
@@ -104,7 +130,7 @@ publishing. Full details are in [packaging/README.md](packaging/README.md).
 To build from source, including the Linux udev setup, see
 [docs/opengg/getting-started.md](docs/opengg/getting-started.md).
 
-## First run
+## 🚀 First run
 
 ```text
 opengg devices                 # one row per physical device
@@ -126,7 +152,7 @@ it detects the GG engine on Windows.
 On Windows, a second daemon in the same login session normally exits and leaves the
 keyboards and GameSense port to the first. Linux has no equivalent single-instance lock.
 
-## Command line at a glance
+## 💻 Command line at a glance
 
 | Group | Commands |
 |-------|----------|
@@ -153,7 +179,7 @@ opengg onboard backup --out backups/apex2024
 opengg screen preview --event cpu --png cpu.png
 ```
 
-## Configuration and files
+## ⚙️ Configuration and files
 
 Settings live in one TOML file; state and profiles live beside it.
 
@@ -172,7 +198,7 @@ and `$XDG_CONFIG_HOME/opengg/` (usually `~/.config/opengg/`) on Linux. A missing
 An annotated file and every section are documented in
 [docs/opengg/guides/configuration.md](docs/opengg/guides/configuration.md).
 
-## Build and test from source
+## 🛠️ Building from source
 
 ```bat
 scripts\build.cmd --release
@@ -194,7 +220,7 @@ Requirements, platform packages, udev rules and build options are in
 [docs/opengg/getting-started.md](docs/opengg/getting-started.md). The test suite is risk-focused;
 its layout and focused checks are in [tests/README.md](tests/README.md).
 
-## Documentation
+## 📚 Documentation
 
 | Start | |
 |-------|--|
@@ -223,7 +249,7 @@ its layout and focused checks are in [tests/README.md](tests/README.md).
 
 [Changelog](docs/changelog.md) · [MIT license](LICENSE).
 
-## Project layout
+## 🗂️ Project layout
 
 ```text
 src/            Rust library, CLI and daemon
