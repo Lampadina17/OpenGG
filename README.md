@@ -33,28 +33,52 @@ Rapid Trigger on/off is written. Not yet: its sensitivity (shown, not changed).
 
 Writing is on in every build, for this model only. Each write goes to a config that is not running, is read back
 twice, and only then is the keyboard switched back to it. OpenGG works from a whitelist of devices tested end to end; today it holds this keyboard only. Every other
-keyboard gets the lighting only: in the window its Keybind and OLED tabs are greyed out and a banner says why.
+keyboard gets the lighting only: in the window its Keybind tab is greyed out, its OLED tab too unless unsafe mode
+is on, and a banner says why.
 Headsets and mice are not on the whitelist. Unsafe mode (sidebar switch) unlocks the untested support inherited for
 keyboards with a class of their own, the Nova-table headsets and the Modern and Rival 600 mice. Adding a model means testing it end to end, as this one was.
 
+## Keyboards
+
+**Tested** works without any switch. **Inherited** is support other developers wrote, brought in line with the
+device specifications that ship with official GG (GG 125, 2026-12-09), but not tested on hardware here: it is
+`[EXPERIMENTAL]`. On an inherited keyboard the lighting is always on; everything else needs **unsafe mode** (the
+switch in the window's sidebar, or `unsafe_mode` in `config.toml`), and its OLED is driven only after you pick an
+OLED mode for it.
+
+| Keyboard | Product ID | Lighting | OLED | Other | Status |
+|----------|------------|----------|------|-------|--------|
+| **Apex Pro Gen 3 (2024)** | `1640` | ✅ | ✅ | Key bindings, META, actuation, dual actuation, Rapid Trigger, configs, backup | **Tested** end to end |
+| Apex Pro (2019) | `1610` | ✅ | ✅ | — | Inherited |
+| Apex 7 | `1612` | ✅ | ✅ | On-board profile read, write and deploy (tested earlier on hardware) | Inherited |
+| Apex Pro TKL | `1614` | ✅ | ✅ | — | Inherited (lighting tested by another project) |
+| Apex 7 TKL | `1618` | ✅ | ✅ | — | Inherited |
+| Apex 5 | `161C` | ✅ | ✅ | — | Inherited |
+| Apex 5 (2024) | `1650` | ✅ | ✅ | — | Inherited |
+| Apex 7 (2024) | `1652` | ✅ | ✅ | — | Inherited |
+| Apex Pro TKL (2023) | `1628` | ✅ | ✅ | Live actuation, device info, macros, profile read (command line only) | Inherited (lighting replayed on hardware here, the rest tested by another project) |
+| Apex Pro TKL Gen 3, Cyberpunk, Steel | `1642`, `1660`, `1662` | ✅ | ✅ | — | Inherited |
+| Apex Pro TKL Wireless (2023) | `1630` receiver, `1632` cable | ✅ | ✅ | — | Inherited |
+| Apex Pro TKL Wireless Gen 3 | `1644` receiver, `1646` cable | ✅ | ✅ | — | Inherited |
+| Apex Pro Mini, Apex Pro Mini Gen 3, Apex 9 Mini | `161E`, `1648`, `1620` | ✅ US layout | No screen | — | Inherited |
+| Apex Pro Mini Wireless | `1624` receiver, `1626` cable | ✅ US layout | No screen | — | Inherited |
+| Apex 9 TKL | `1634` | ✅ | No screen | — | Inherited |
+| Apex 3, Apex 150 | `161A`, `1616` | ✅ 10 zones | No screen | — | Inherited |
+| Apex 3 TKL | `1622` | ✅ 8 zones | No screen | — | Inherited |
+| Apex M750 | `0616` | ✅ one colour | No screen | — | Inherited |
+
+A keyboard not in this table is not driven.
+
 ## Other devices
 
-The project inherited support for many more SteelSeries devices. None of it is tested here. On 2026-12-07 every
-frame OpenGG sends was compared with the device specifications that ship with official GG:
+| Devices | What OpenGG does | Status |
+|---------|------------------|--------|
+| Aerox 3/5/9, Prime Mini, Prime Wireless, Rival 3 Gen 2, Rival 5 | DPI, polling rate, colour and battery, matching GG (command line) | Inherited |
+| Rival 600 | DPI, polling rate, colour and a save to the mouse, from rivalcfg (command line) | Inherited |
+| Arctis Nova 4, Nova 5 / Nova 3 Wireless, Nova 7, Nova Pro, Arctis 7+ | Sidetone, mic volume, auto-off and status from GG's specifications (command line) | Inherited |
 
-| Devices | Compared with GG |
-|---------|------------------|
-| Apex Pro (2019), Apex Pro TKL, Apex 7 TKL, Apex 5, Apex 5 (2024), Apex 9 TKL / Mini, Apex Pro Mini (2022 and Gen 3), Apex Pro TKL (2023), Apex 3, Apex 3 TKL | Lighting frame matches GG |
-| Apex 7, Apex 7 (2024), Apex Pro Mini Wireless, Apex 150 | Lighting frame **differs** from GG: likely not working |
-| Apex Pro TKL Gen 3 and the wireless TKLs | Right command, but report size or extra frames differ from GG |
-| Aerox 3/5/9, Prime Mini, Prime Wireless, Rival 3 Gen 2, Rival 5 | DPI, polling rate, colour and battery match GG |
-| Rival 600 | rivalcfg's protocol, with a save to the mouse; not compared with GG |
-| Arctis Nova 4, Nova 5 / Nova 3 Wireless, Nova 7, Nova Pro, Arctis 7+ | Sidetone, mic volume, auto-off and status from GG's specifications |
-
-The Apex 7 on-board profile read, write and deploy and the Apex Pro TKL (2023) lighting were tested on hardware
-earlier in the project's history. The per-device detail is in
-[supported devices](docs/opengg/reference/supported-devices.md); the per-command evidence in
-[protocol status](docs/opengg/reference/protocol-status.md).
+The per-device detail is in [supported devices](docs/opengg/reference/supported-devices.md); the per-command
+evidence in [protocol status](docs/opengg/reference/protocol-status.md).
 
 Also included: a GameSense server on port `27301`, a Linux key remapper (`remap` feature, never run on hardware),
 an audio mixer on Linux (`audio`) and a Sonar client (`sonar`). macOS is not supported.
