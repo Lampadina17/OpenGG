@@ -747,13 +747,18 @@ async function selectKeyboard(pid) {
     navigate("rgb");
 }
 
-/* What the open keyboard may do: on a keyboard off the whitelist, Keybind and OLED are greyed out and the
-   banner says why. */
+/* What the open keyboard may do, feature by feature: Keybind on the tested keyboard only; OLED on the tested
+   keyboard, and on another keyboard with a screen in unsafe mode. Lighting is always on. The banner says why. */
 function drawSupport() {
     const off = !!state.keyboard && !state.fullSupport;
     document.querySelectorAll(".tab[data-tested-only]").forEach((tab) => {
         tab.disabled = off;
         tab.title = off ? "Not tested on this keyboard: lighting only" : "";
+    });
+    document.querySelectorAll(".tab[data-feature=\"oled\"]").forEach((tab) => {
+        const oledOff = !!state.keyboard && !state.oledAllowed;
+        tab.disabled = oledOff;
+        tab.title = oledOff ? "No screen OpenGG can drive on this keyboard, or unsafe mode is off" : "";
     });
     $("untested-banner").hidden = !off || state.page === "devices";
     $("untested-model").textContent = state.keyboard || "this keyboard";
@@ -775,6 +780,8 @@ function applyPageState(page) {
     state.zones = page.zones;
     state.perKeyEditor = page.per_key_editor;
     state.fullSupport = page.full_support;
+    // Not `state.oled`: that is the OLED editor's picture.
+    state.oledAllowed = !!page.oled;
     state.unsafeMode = !!page.unsafe_mode;
     drawSupport();
     $("preview").disabled = !state.keyboard;

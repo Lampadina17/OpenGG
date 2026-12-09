@@ -4,6 +4,9 @@
 //! image row-major, 16 bytes per row, MSB = leftmost pixel (the PBM `P4` raster layout). From upstream (Ven0m0's
 //! main), `[EXPERIMENTAL]` here: tested upstream on `0x1628` (2026-11-10, firmware 1.19.7) with the test pattern (a
 //! one-pixel line across the top), a border-and-diagonal image and the image GG itself had sent; not run here.
+//!
+//! Also which keyboards OpenGG paints, by OLED family ([`oled_family`], [`oled_allowed`]), and the write and
+//! hand-back of each family ([`show`], [`release`]).
 
 use crate::{Error, Result};
 
@@ -77,6 +80,157 @@ pub fn parse_pbm(bytes: &[u8]) -> Result<[u8; OLED_FRAME_LEN]> {
             raster.len()
         ))
     })
+}
+
+/// How a keyboard's OLED takes a picture, from GG's device specifications (GG 125).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OledFamily {
+    /// GG's `gamesense_oled_display` (`00 61 <640>`, column by column) and `disable_gamesense_oled` (`69`), the
+    /// commands of the `apex_pro`, `apex_pro_tkl`, `apex_7_tkl`, `apex_5`, `apex_pro_2024` and `apex_5_2024`
+    /// files. Confirmed on the Apex Pro 2024 (`0x1640`) only; `[EXPERIMENTAL]` on the others.
+    GameSense,
+    /// GG's `oled_direct_write` (`00 1F 81 <640>`, row-major) and `oled_reset_direct_write` (`00 1F 82`) of the
+    /// `apex_pro_tkl_2022` file. `[EXPERIMENTAL]`: tested upstream on `0x1628`, not here.
+    DirectWrite,
+}
+
+/// The OLED family of a keyboard OpenGG can write a picture to, or `None`. The Apex 7 (`0x1612`, `0x1652`) is in
+/// GG's `GameSense` family too but its driver class has no screen write yet; the wireless TKLs and the 2024 TKLs
+/// (`oled_direct_write` with a column-packed image) are left out until their layout is written.
+pub fn oled_family(product_id: u16) -> Option<OledFamily> {
+    use crate::devices::product_ids::*;
+    match product_id {
+        APEX_PRO | APEX_PRO_TKL | APEX_7_TKL | APEX_5 | APEX_PRO_2024 | APEX_5_2024 => Some(OledFamily::GameSense),
+        APEX_PRO_TKL_2023 => Some(OledFamily::DirectWrite),
+        _ => None,
+    }
+}
+
+/// Whether OpenGG drives this keyboard's OLED: always on the Apex Pro 2024 (`0x1640`, tested end to end), on the
+/// other keyboards with a known OLED family only in unsafe mode (the owner's rule, 2026-12-09: lighting stays
+/// available everywhere, the OLED of an inherited keyboard is experimental).
+pub fn oled_allowed(product_id: u16) -> bool {
+    use crate::devices::whitelist;
+    if whitelist::is_tested_keyboard(product_id) {
+        return oled_family(product_id).is_some();
+    }
+    whitelist::unsafe_mode() && whitelist::is_allowed_keyboard(product_id) && oled_family(product_id).is_some()
+}
+
+/// The inherited keyboards whose OLED the user chose to drive in this process, by product ID. The tested keyboard
+/// needs no choice. Kept in memory only: after a restart, or in a separate daemon, an inherited keyboard is not
+/// painted until the user picks an OLED mode or picture for it again.
+static CHOSEN: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+/// The user picked an OLED mode or picture with this keyboard selected: the screen writer may paint it (if
+/// [`oled_allowed`] holds).
+pub fn choose(product_id: u16) {
+    if let Ok(mut chosen) = CHOSEN.lock()
+        && !chosen.contains(&product_id)
+    {
+        chosen.push(product_id);
+    }
+}
+
+/// Forget every choice, and return the keyboards that were chosen (to give their screens back).
+pub fn take_chosen() -> Vec<u16> {
+    CHOSEN
+        .lock()
+        .map(|mut chosen| std::mem::take(&mut *chosen))
+        .unwrap_or_default()
+}
+
+/// Whether the screen writer paints this keyboard now: the tested keyboard whenever its OLED is allowed; an
+/// inherited one only when [`oled_allowed`] holds **and** the user chose it ([`choose`]). Unsafe mode alone never
+/// starts writing to an untested screen.
+pub fn oled_painted(product_id: u16) -> bool {
+    if !oled_allowed(product_id) {
+        return false;
+    }
+    crate::devices::whitelist::is_tested_keyboard(product_id)
+        || CHOSEN
+            .lock()
+            .map(|chosen| chosen.contains(&product_id))
+            .unwrap_or(false)
+}
+
+/// Paint a picture on the whole panel, with the command of the keyboard's family. Volatile: the keyboard drops it
+/// when the screen is given back or unplugged. `[EXPERIMENTAL]` on every keyboard but the Apex Pro 2024 (`0x1640`):
+/// the 2019-era GameSense boards get the `0x1640`'s column-by-column picture, an assumption (a wrong guess scrambles
+/// the picture, it writes nothing that stays).
+pub async fn show(
+    keyboard: &mut dyn crate::devices::keyboards::Keyboard,
+    picture: &crate::screen::ScreenBitmap,
+) -> Result<()> {
+    match oled_family(keyboard.info().product_id) {
+        Some(OledFamily::GameSense) => keyboard.write_screen_gamesense(picture).await,
+        Some(OledFamily::DirectWrite) => keyboard.send_display_command(
+            crate::devices::hid_reports::Apex2022DisplayCommand::Oled(picture.data()),
+        ),
+        None => Err(Error::DeviceCommunication(
+            "this keyboard has no OLED OpenGG can write".to_string(),
+        )),
+    }
+}
+
+/// Give the screen back to the keyboard, which shows its own picture again. `[EXPERIMENTAL]` on every keyboard but
+/// the Apex Pro 2024 (`0x1640`).
+pub async fn release(keyboard: &mut dyn crate::devices::keyboards::Keyboard) -> Result<()> {
+    match oled_family(keyboard.info().product_id) {
+        Some(OledFamily::GameSense) => keyboard.release_screen().await,
+        Some(OledFamily::DirectWrite) => {
+            keyboard.send_display_command(crate::devices::hid_reports::Apex2022DisplayCommand::OledReset)
+        }
+        None => Err(Error::DeviceCommunication(
+            "this keyboard has no OLED OpenGG can write".to_string(),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod family_tests {
+    use super::*;
+    use crate::devices::product_ids::*;
+
+    #[test]
+    fn families_follow_gg_specs() {
+        for pid in [APEX_PRO, APEX_PRO_TKL, APEX_7_TKL, APEX_5, APEX_PRO_2024, APEX_5_2024] {
+            assert_eq!(oled_family(pid), Some(OledFamily::GameSense), "{pid:#06x}");
+        }
+        assert_eq!(oled_family(APEX_PRO_TKL_2023), Some(OledFamily::DirectWrite));
+        // No screen, or a layout OpenGG does not write yet.
+        for pid in [
+            APEX_PRO_MINI_2024,
+            APEX_9_TKL,
+            APEX_3,
+            APEX_PRO_TKL_2024,
+            APEX_PRO_TKL_WIRELESS_2024_DONGLE,
+        ] {
+            assert_eq!(oled_family(pid), None, "{pid:#06x}");
+        }
+    }
+
+    #[test]
+    fn the_tested_keyboard_has_its_oled_without_unsafe_mode() {
+        assert!(oled_allowed(APEX_PRO_2024));
+        assert!(oled_painted(APEX_PRO_2024));
+        assert!(!oled_allowed(APEX_9_TKL));
+        // No family, no screen to drive: the wireless TKLs take `0x61` as their lighting frame.
+        for pid in [0x1630, 0x1632, 0x1644, 0x1646] {
+            assert_eq!(oled_family(pid), None, "{pid:#06x}");
+            assert!(!oled_painted(pid), "{pid:#06x}");
+        }
+    }
+
+    #[test]
+    fn an_inherited_keyboard_is_painted_only_once_chosen() {
+        // Unsafe mode is process-wide and other tests flip it, so this checks the choice alone: a keyboard never
+        // chosen is never painted, whatever unsafe mode says.
+        assert!(!oled_painted(APEX_5_2024));
+        choose(APEX_5_2024);
+        assert!(take_chosen().contains(&APEX_5_2024));
+        assert!(!oled_painted(APEX_5_2024));
+    }
 }
 
 #[cfg(test)]

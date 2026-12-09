@@ -135,7 +135,12 @@ pub(crate) async fn cmd_screen(action: ScreenAction) -> Result<()> {
                 }
 
                 let mut keyboard = manager.open_keyboard(info)?;
-                if !keyboard.has_screen() {
+                // `0x61` is GG's screener on the GameSense OLED family only; on the wireless TKLs it is the
+                // lighting frame.
+                if opengg::devices::keyboards::oled::oled_family(info.product_id)
+                    != Some(opengg::devices::keyboards::oled::OledFamily::GameSense)
+                    || !keyboard.has_screen()
+                {
                     continue;
                 }
                 for event in &events {

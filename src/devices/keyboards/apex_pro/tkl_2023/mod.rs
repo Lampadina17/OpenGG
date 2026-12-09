@@ -1139,7 +1139,9 @@ impl ApexProTkl2023 {
     ///
     /// **Confirmed on hardware** on an Apex Pro 2024 (`0x1640`), 2026-11-15: one 643-byte
     /// feature report `00 61 <640 bytes>` paints the whole panel with the icon and the figures of
-    /// the screener, and the board adds nothing of its own over it.
+    /// the screener, and the board adds nothing of its own over it. `[EXPERIMENTAL]` on the other keyboards of GG's
+    /// GameSense OLED family ([`crate::devices::keyboards::oled::OledFamily::GameSense`]), where the
+    /// column-by-column layout is assumed from the `0x1640`.
     pub fn write_screen_picture_gamesense(&self, bitmap: &crate::screen::ScreenBitmap) -> Result<()> {
         let picture = bitmap.to_layout(self.screen_layout());
         let command = GameSenseOledDisplayCommand { bitmap: &picture };
@@ -1157,14 +1159,19 @@ impl ApexProTkl2023 {
     /// (`base_apex_legacy.lisp`, included by `apex_pro_2024.lisp`; `schermoreset.pcapng`, 2026-12-08, GG 80,
     /// fw 4.16.8). The report goes out as built, report ID first, through the same write as the hardware-confirmed
     /// on-board commands. Until 2026-12-08 the generic `send_raw` put a second `00` in front of it, so the board read
-    /// the command as `00` (why `00 69` "did nothing" before, owner tests 2026-10-26 and 2026-12-08). Only the Apex Pro 2024
-    /// (`0x1640`): the 2022/2024 TKL family resets its screen with another command (`oled_reset_direct_write`),
+    /// the command as `00` (why `00 69` "did nothing" before, owner tests 2026-10-26 and 2026-12-08). GG's GameSense OLED
+    /// family only: the 2022/2024 TKL family resets its screen with another command (`oled_reset_direct_write`),
     /// which OpenGG does not send. Confirmed on an Apex Pro Gen 3 (`0x1640`, fw 4.16.8, Windows, 2026-12-08): the
     /// keyboard shows its own screen again.
+    ///
+    /// `[EXPERIMENTAL]` on the other keyboards of GG's `gamesense_oled_display` family (the same `69` in their
+    /// specs, see [`crate::devices::keyboards::oled::OledFamily::GameSense`]); not run on them here.
     pub fn release_screen_picture(&mut self) -> Result<()> {
-        if self.inner.info().product_id != product_ids::APEX_PRO_2024 {
+        if crate::devices::keyboards::oled::oled_family(self.inner.info().product_id)
+            != Some(crate::devices::keyboards::oled::OledFamily::GameSense)
+        {
             return Err(crate::Error::DeviceCommunication(
-                "giving the screen back is only known for the Apex Pro 2024".to_string(),
+                "giving the screen back with `69` is only known for GG's GameSense OLED family".to_string(),
             ));
         }
         let report_builder = HidReportBuilder::new(HidDeviceType::Keyboard);

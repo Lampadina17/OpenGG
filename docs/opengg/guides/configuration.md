@@ -127,8 +127,11 @@ Rival 600) get the support the project inherited for them from
 other developers, none of it tested on hardware by this project, **writes to the
 device's own memory included**: a wrong one can leave a device unusable. A device nobody has worked on stays as
 it was: a generic keyboard gets its lighting only, a generic headset or an unknown mouse is refused. The window, the daemon and the command line
-read the same key; the desktop app sets it with the **Unsafe mode** switch at the foot of its sidebar. OpenGG's own
-Apex Pro Gen 3 pages (Keybind, the OLED modes) stay that keyboard's, unsafe mode or not.
+read the same key; the desktop app sets it with the **Unsafe mode** switch at the foot of its sidebar. The Keybind
+page stays the Apex Pro Gen 3's, unsafe mode or not. The OLED page reaches another keyboard with a screen OpenGG
+knows (Apex Pro, Apex Pro TKL, Apex 7 TKL, Apex 5, Apex 5 (2024), Apex Pro TKL (2023)) in unsafe mode; OpenGG paints
+it only once you pick an OLED mode or picture with that keyboard selected, and gives its screen back when unsafe
+mode goes off.
 
 A daemon running on its own reads a change when a device is plugged in or out, or at its next start.
 

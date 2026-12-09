@@ -445,11 +445,13 @@ async fn setup_hotplug_monitoring(
     manager.start_hotplug_monitoring().await
 }
 
-/// Whether the screen writer paints this keyboard. Its pictures (`0x61`) and the hand-back (`0x69`) are confirmed on
-/// the Apex Pro Gen 3 alone; on the wireless Apex Pro TKL models `0x61` is the lighting frame. Unsafe mode lets
-/// other keyboards through with their inherited support, not with this.
-fn paints_screen(info: &DeviceInfo, keyboard: &dyn Keyboard) -> bool {
-    info.product_id == opengg::devices::product_ids::APEX_PRO_2024 && keyboard.has_screen()
+/// Whether the screen writer paints this keyboard: the Apex Pro Gen 3 always (its pictures `0x61` and the hand-back
+/// `0x69` are confirmed there); another keyboard with a known OLED family only in unsafe mode and once the user
+/// picked an OLED mode or picture for it in the window ([`opengg::devices::keyboards::oled::oled_painted`]): a
+/// separate daemon never paints one. On the wireless Apex Pro TKL models `0x61` is the lighting frame: they have no
+/// family here.
+fn paints_screen(info: &DeviceInfo, _keyboard: &dyn Keyboard) -> bool {
+    opengg::devices::keyboards::oled::oled_painted(info.product_id)
 }
 
 /// Keep the open devices in step with the plugged ones. A device that went is closed; one that came is opened anew,
@@ -786,7 +788,7 @@ fn start_screen_writer(
                     if !paints_screen(info, keyboard.as_ref()) {
                         continue;
                     }
-                    match keyboard.release_screen().await {
+                    match opengg::devices::keyboards::oled::release(keyboard.as_mut()).await {
                         Ok(()) => debug!("screen given back to {}", info.name),
                         Err(e) if e.is_busy() => {
                             released = false;
@@ -810,11 +812,11 @@ fn start_screen_writer(
                 // with `0x65`, and the board paints its own status bar over the
                 // top of it, which would hide the first line of the text.
                 // Live telemetry must never fall back to rewriting/deploying a profile.
-                let written = keyboard.write_screen_gamesense(&picture).await;
+                let written = opengg::devices::keyboards::oled::show(keyboard.as_mut(), &picture).await;
                 match written {
                     Ok(()) => {
                         debug!("screen updated on {} (event {})", info.name, shown.unwrap_or(0));
-                        if info.product_id == opengg::devices::product_ids::APEX_PRO_2024 {
+                        {
                             server.record_display_frame(opengg::gamesense::DisplayFrame {
                                 bytes: picture.data().to_vec(),
                                 icon: shown,

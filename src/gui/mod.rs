@@ -214,8 +214,12 @@ struct PageState {
     zones: usize,
     per_key_editor: bool,
     /// Whether the keyboard is on the whitelist (tested end to end: the Apex Pro Gen 3 (2024, `0x1640`)). Any
-    /// other keyboard gets the lighting only: the Keybind and OLED tabs are greyed out and a banner says why.
+    /// other keyboard gets the lighting, and its OLED in unsafe mode (`oled` below); Keybind stays greyed out and a
+    /// banner says why.
     full_support: bool,
+    /// Whether the OLED tab is on: always on the tested keyboard, on another keyboard with a known OLED family only
+    /// in unsafe mode (`devices::keyboards::oled::oled_allowed`).
+    oled: bool,
     /// The USB product ID of the keyboard the window drives.
     keyboard_pid: Option<u16>,
     /// Unsafe mode: the whitelist is lifted (see `devices::whitelist`).
@@ -295,6 +299,7 @@ fn page_state(state: State<'_, AppState>) -> PageState {
         zones,
         per_key_editor,
         full_support,
+        oled: keyboard_product_id(&state).is_some_and(crate::devices::keyboards::oled::oled_allowed),
         keyboard_pid: keyboard_product_id(&state),
         unsafe_mode: crate::devices::whitelist::unsafe_mode(),
         lighting: lighting_state(&state),
@@ -522,6 +527,14 @@ fn support_of(kind: crate::devices::DeviceType, product_id: u16) -> &'static str
 /// window drives is opened again, so it gets (or loses) its inherited support at once.
 #[tauri::command]
 fn set_unsafe_mode(state: State<'_, AppState>, on: bool) -> Result<PageState, String> {
+    if !on {
+        // The inherited screens the user chose go back to their keyboards first, while unsafe mode still opens them.
+        let chosen: Vec<u16> = crate::devices::keyboards::oled::take_chosen()
+            .into_iter()
+            .filter(|pid| !crate::devices::whitelist::is_tested_keyboard(*pid))
+            .collect();
+        display::release_inherited(&state, &chosen);
+    }
     {
         let mut config = state.config.lock().map_err(|_| "the settings are busy")?;
         config.unsafe_mode = on;
@@ -609,6 +622,10 @@ async fn set_oled(state: State<'_, AppState>, pixels: Vec<bool>) -> Result<(), S
         .map_err(|_| "Configuration is unavailable")?
         .gamesense
         .port;
+    // The user drives the OLED of this keyboard: an inherited one may now be painted (unsafe mode permitting).
+    if let Some(product_id) = keyboard_product_id(&state) {
+        crate::devices::keyboards::oled::choose(product_id);
+    }
     display::control(
         port,
         Some(crate::gamesense::DisplayControl::Image {
@@ -676,6 +693,10 @@ async fn set_oled_animation(state: State<'_, AppState>, frames: Vec<String>) -> 
         .map_err(|_| "Configuration is unavailable")?
         .gamesense
         .port;
+    // The user drives the OLED of this keyboard: an inherited one may now be painted (unsafe mode permitting).
+    if let Some(product_id) = keyboard_product_id(&state) {
+        crate::devices::keyboards::oled::choose(product_id);
+    }
     display::control(
         port,
         Some(crate::gamesense::DisplayControl::Animation { frames: frames.clone() }),
@@ -808,6 +829,10 @@ async fn set_oled_mode(state: State<'_, AppState>, mode: String, screen: Option<
         .map_err(|_| "Configuration is unavailable")?
         .gamesense
         .port;
+    // The user drives the OLED of this keyboard: an inherited one may now be painted (unsafe mode permitting).
+    if let Some(product_id) = keyboard_product_id(&state) {
+        crate::devices::keyboards::oled::choose(product_id);
+    }
     display::control(port, Some(control)).await?;
     save_screen_choice(&state, |stats| {
         stats.screen_mode = saved;

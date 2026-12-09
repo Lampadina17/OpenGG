@@ -32,6 +32,12 @@ with the GitHub workflows, so new entries are written by hand.
 
 ### Added
 
+- The OLED of the inherited keyboards, per device: in unsafe mode the window's OLED tab and the daemon's screen
+  writer also drive the Apex Pro `0x1610`, Apex Pro TKL `0x1614`, Apex 7 TKL `0x1618`, Apex 5 `0x161C` and Apex 5
+  (2024) `0x1650` with GG's `61` / `69`, and the Apex Pro TKL 2023 `0x1628` with `1F 81` / `1F 82`
+  (`[EXPERIMENTAL]`), once you pick an OLED mode or picture with that keyboard selected; turning unsafe mode off
+  gives their screens back. The Apex Pro Gen 3 `0x1640` keeps its OLED without either; lighting stays on everywhere.
+
 - `docs/reconstructed/upstream/`: upstream's reverse-engineering notes (firmware notes, GG keyboard APIs, GG parity,
   the longer `0x1628` capture notes, the engine's GameSense surface), imported unchanged with a note on how their
   "Confirmed" reads here.

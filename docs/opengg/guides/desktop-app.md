@@ -29,7 +29,7 @@ how far OpenGG drives it:
 | Card | Meaning | Click |
 |------|---------|-------|
 | **Full support** | On the whitelist of devices tested end to end (the Apex Pro Gen 3 (2024)) | Opens it with every page |
-| **Unsafe: untested** | A device off the whitelist that someone has worked on, with **Unsafe mode** on | A keyboard opens; Keybind and OLED stay greyed out |
+| **Unsafe: untested** | A device off the whitelist that someone has worked on, with **Unsafe mode** on | A keyboard opens; OLED opens on a keyboard with a known screen, Keybind stays greyed out |
 | **Lighting only** | Another keyboard | Opens it; Keybind and OLED are greyed out |
 | **Not supported** | A headset, a mouse or an unknown device | Greyed out: OpenGG leaves it alone |
 
@@ -43,8 +43,9 @@ keyboard brings back what it held (`[devices]` in `config.toml`).
 someone has worked on: they get the support OpenGG inherited for them, untested on hardware, writes to their memory
 included. A device nobody has worked on stays as it was. Turning it on asks
 first; turning it off does not. It is saved as `unsafe_mode` in `config.toml`, so the daemon and the command line
-follow it, and the open keyboard is opened again at once. Keybind and OLED stay the Apex Pro Gen 3's: they are
-written for that keyboard and would send its bytes to another. The sidebar is hidden on the Devices page, so the
+follow it, and the open keyboard is opened again at once. Keybind stays the Apex Pro Gen 3's: it is written for that
+keyboard and would send its bytes to another. OLED opens on another keyboard with a screen OpenGG knows; it paints
+that keyboard only once you pick a mode or picture for it, and gives the screen back when unsafe mode goes off. The sidebar is hidden on the Devices page, so the
 switch is reached from a keyboard's page.
 
 The keyboard card that is open is highlighted. The OpenGG logo at the top of the sidebar, or the device chip

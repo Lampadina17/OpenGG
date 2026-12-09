@@ -13,8 +13,9 @@
 //! has worked on (a generic keyboard, a generic headset, an unknown mouse) stays where it was: lighting only, or
 //! refused. It is off by default, turned on by the user (`unsafe_mode = true` in
 //! `config.toml`, or the switch in the window), and read by the window, the daemon and the CLI alike. It does not
-//! hand OpenGG's own Apex Pro Gen 3 editors (Keybind, the OLED modes) to other keyboards: those are written for the
-//! `0x1640` alone, not inherited support.
+//! hand OpenGG's own Keybind editor to other keyboards: it is written for the `0x1640` alone, not inherited support.
+//! The OLED modes reach another keyboard with a known OLED family in unsafe mode, once the user picks a mode for it
+//! (`keyboards::oled`, the owner's rule of 2026-12-09).
 //!
 //! The rule is enforced where a device is opened: [`DeviceManager::open_keyboard`] wraps every keyboard off the
 //! whitelist in [`Untested`], and [`DeviceManager::open_headset`] and [`DeviceManager::open_mouse`] refuse.

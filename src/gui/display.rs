@@ -61,8 +61,8 @@ pub(super) fn reset_on_exit(state: &AppState) -> Result<(), String> {
     let manager = state.manager.lock().map_err(|_| "Device manager is unavailable")?;
     for info in manager.keyboards() {
         let mut keyboard = manager.open_keyboard(info).map_err(|error| error.to_string())?;
-        // OpenGG's own screen modes are the Apex Pro Gen 3's alone, unsafe mode or not.
-        if info.product_id == crate::devices::product_ids::APEX_PRO_2024 && keyboard.has_screen() {
+        // The keyboards the screen writer paints: the Apex Pro Gen 3, and an inherited one the user chose.
+        if crate::devices::keyboards::oled::oled_painted(info.product_id) {
             // The exit event runs on the main thread, which may already drive a runtime: the write gets a
             // thread and a runtime of its own (see `blocking_now`).
             let picture = &picture;
@@ -74,9 +74,9 @@ pub(super) fn reset_on_exit(state: &AppState) -> Result<(), String> {
                 let mut released = true;
                 loop {
                     let result = if released {
-                        keyboard.release_screen().await
+                        crate::devices::keyboards::oled::release(keyboard.as_mut()).await
                     } else {
-                        keyboard.write_screen_gamesense(picture).await
+                        crate::devices::keyboards::oled::show(keyboard.as_mut(), picture).await
                     };
                     match result {
                         Ok(()) => return Ok(()),
@@ -94,6 +94,42 @@ pub(super) fn reset_on_exit(state: &AppState) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Give the screens of the given inherited keyboards back, before unsafe mode goes off: the screen writer stops
+/// painting them, and without this they would keep the last picture until unplugged. Runs while unsafe mode is
+/// still on, so the keyboards open unwrapped. A failure is logged, not returned: unsafe mode goes off anyway.
+pub(super) fn release_inherited(state: &AppState, product_ids: &[u16]) {
+    if product_ids.is_empty() {
+        return;
+    }
+    let Ok(manager) = state.manager.lock() else {
+        return;
+    };
+    for info in manager.keyboards() {
+        if !product_ids.contains(&info.product_id) {
+            continue;
+        }
+        let Ok(mut keyboard) = manager.open_keyboard(info) else {
+            continue;
+        };
+        let keyboard = &mut keyboard;
+        let result = super::blocking::blocking_now(|| async move {
+            let mut attempt = 0;
+            loop {
+                match crate::devices::keyboards::oled::release(keyboard.as_mut()).await {
+                    Err(error) if attempt < 20 && error.is_busy() => {
+                        attempt += 1;
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    other => return other.map_err(|error| error.to_string()),
+                }
+            }
+        });
+        if let Err(error) = result {
+            tracing::warn!("Could not give the screen back to {}: {error}", info.name);
+        }
+    }
 }
 
 pub(super) fn monitor_control(screen: &str) -> Result<DisplayControl, String> {
