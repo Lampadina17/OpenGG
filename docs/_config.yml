@@ -1,0 +1,31 @@
+# GitHub Pages: the site is built by Jekyll from this folder (Settings → Pages → Deploy from a branch, /docs).
+# index.html is the landing page; every Markdown page is rendered with _layouts/default.html.
+title: OpenGG
+description: An open-source replacement for SteelSeries GG, on Windows and Linux.
+repository: Lampadina17/OpenGG
+github_url: https://github.com/Lampadina17/OpenGG
+
+markdown: kramdown
+kramdown:
+  input: GFM
+  hard_wrap: false
+  parse_block_html: true
+
+plugins:
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+  - jekyll-titles-from-headings
+
+relative_links:
+  enabled: true
+  collections: false
+
+titles_from_headings:
+  enabled: true
+  strip_title: false
+
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default

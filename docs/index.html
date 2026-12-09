@@ -1,0 +1,150 @@
+---
+layout: null
+title: OpenGG
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>OpenGG · an open-source replacement for SteelSeries GG</title>
+    <meta name="description" content="{{ site.description }}">
+    <link rel="icon" href="{{ '/images/opengg-mark.svg' | relative_url }}" type="image/svg+xml">
+    <link rel="stylesheet" href="{{ '/site/site.css' | relative_url }}">
+</head>
+<body>
+    <header class="bar">
+        <a class="brand" href="{{ '/' | relative_url }}">
+            <img src="{{ '/images/opengg-mark.svg' | relative_url }}" alt="" width="28" height="22">
+            <span>OpenGG</span>
+        </a>
+        <nav>
+            <a href="{{ '/README.html' | relative_url }}">Docs</a>
+            <a href="{{ '/opengg/reference/supported-devices.html' | relative_url }}">Devices</a>
+            <a href="{{ '/changelog.html' | relative_url }}">Changelog</a>
+            <a href="{{ site.github_url }}">GitHub</a>
+        </nav>
+    </header>
+
+    <section class="hero">
+        <img src="{{ '/images/opengg-mark.svg' | relative_url }}" alt="OpenGG logo">
+        <h1>OpenGG</h1>
+        <p class="tagline">An open-source replacement for SteelSeries GG. Drive your SteelSeries keyboard, headset and
+            mouse directly over HID, with no account, no telemetry and no cloud.</p>
+        <ul class="pills">
+            <li>Windows</li>
+            <li>Linux</li>
+            <li>Rust</li>
+            <li>Tauri 2</li>
+            <li>MIT</li>
+            <li class="is-warn">Experimental</li>
+        </ul>
+        <div class="actions">
+            <a class="button is-primary" href="{{ site.github_url }}/releases">Download</a>
+            <a class="button" href="{{ '/opengg/getting-started.html' | relative_url }}">Get started</a>
+            <a class="button" href="{{ site.github_url }}">View on GitHub</a>
+        </div>
+    </section>
+
+    <section class="section">
+        <div class="warning" role="note">
+            <span aria-hidden="true">⚠️</span>
+            <span><strong>Experimental software.</strong> One keyboard is tested end to end; the rest is not. A wrong
+                write can leave a device in a state the official software has to repair, so keep SteelSeries GG
+                installed.</span>
+        </div>
+    </section>
+
+    <section class="section">
+        <h2>⚡ Features</h2>
+        <div class="grid">
+            <div class="card"><span class="emoji">⌨️</span>
+                <h3>Key bindings</h3>
+                <p>Remap any key per config, bind META + key, and add a second action when a key is pressed deeper.</p>
+            </div>
+            <div class="card"><span class="emoji">🎚️</span>
+                <h3>Actuation</h3>
+                <p>Set each key's actuation point from 0.1 to 4.0 mm, and turn Rapid Trigger on or off per key.</p>
+            </div>
+            <div class="card"><span class="emoji">🌈</span>
+                <h3>Lighting</h3>
+                <p>Effects, brightness and per-key colours, or leave the lights to another program.</p>
+            </div>
+            <div class="card"><span class="emoji">🖥️</span>
+                <h3>OLED</h3>
+                <p>Live System Monitor screens (CPU, GPU, RAM, temperatures) and your own images and animations.</p>
+            </div>
+            <div class="card"><span class="emoji">💾</span>
+                <h3>On-board configs</h3>
+                <p>Read the five configs, switch between them and back them up. Every write is read back twice.</p>
+            </div>
+            <div class="card"><span class="emoji">🎮</span>
+                <h3>GameSense</h3>
+                <p>A GameSense server on port 27301, so games and apps can drive your devices.</p>
+            </div>
+            <div class="card"><span class="emoji">💻</span>
+                <h3>Command line</h3>
+                <p>Everything the window does, and more, from the <code>opengg</code> command.</p>
+            </div>
+            <div class="card"><span class="emoji">🌗</span>
+                <h3>Native window</h3>
+                <p>A Tauri 2 window with light and dark themes that follow the system accent colour.</p>
+            </div>
+        </div>
+    </section>
+
+    <section class="section">
+        <h2>🛡️ Tested and inherited</h2>
+        <div class="status">
+            <div class="card is-tested">
+                <h3>Apex Pro Gen 3 (2024)<span class="tag">Tested</span></h3>
+                <p>The reference keyboard (<code>0x1640</code>, firmware 4.16.8). Every feature above is tested end to
+                    end on it, checked byte for byte against captures of official GG. Works without any switch.</p>
+            </div>
+            <div class="card is-inherited">
+                <h3>22 more keyboards, mice and headsets<span class="tag">Inherited</span></h3>
+                <p>Support written by other developers and brought in line with GG's device specifications, but never
+                    run on hardware here. Lighting is always on; the rest needs <strong>unsafe mode</strong>.</p>
+            </div>
+        </div>
+        <p><a href="{{ '/opengg/reference/supported-devices.html' | relative_url }}">See every device and what is
+                tested →</a></p>
+    </section>
+
+    <section class="section">
+        <h2>🚀 First run</h2>
+        <pre class="terminal"><span class="comment"># one row per connected device</span>
+opengg devices
+<span class="comment"># the desktop window</span>
+opengg gui
+<span class="comment"># the daemon: screens, GameSense, saved lighting</span>
+opengg daemon</pre>
+        <p>Exit official SteelSeries GG first: its engine rewrites the keyboard many times a second. Packages for
+            Windows (installer and MSI), Debian/Ubuntu, AppImage and Arch are on the
+            <a href="{{ site.github_url }}/releases">releases page</a>; building from source is in
+            <a href="{{ '/opengg/getting-started.html' | relative_url }}">Getting started</a>.</p>
+    </section>
+
+    <section class="section">
+        <h2>🧠 Engineering confidence</h2>
+        <div class="score">
+            <span class="value">3/10</span>
+            <p>Mostly AI-written, on top of a codebase inherited from other developers; one keyboard tested end to end.
+                The score reflects the engineering process, code ownership, verification depth and the risk of
+                writing to hardware, not simply whether the program works on the tested keyboard.</p>
+        </div>
+    </section>
+
+    <section class="section">
+        <h2>🙏 Credits</h2>
+        <p>OpenGG continues <a href="https://github.com/Ven0m0/steelseriesgg-rs">steelseriesgg-rs</a> by Ven0m0, a
+            project started by ScepticDope, and learns from OpenRGB, rivalcfg and many other community projects.
+            <a href="{{ site.github_url }}#-credits">Full credits →</a></p>
+    </section>
+
+    <footer class="foot">
+        <p>OpenGG · MIT license · not affiliated with or endorsed by SteelSeries. SteelSeries, Apex, Arctis, Aerox,
+            Rival and Prime are trademarks of SteelSeries ApS.</p>
+    </footer>
+</body>
+</html>

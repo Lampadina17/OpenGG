@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% if page.title and page.title != site.title %}{{ page.title }} · {% endif %}{{ site.title }}</title>
+    <meta name="description" content="{{ site.description }}">
+    <link rel="icon" href="{{ '/images/opengg-mark.svg' | relative_url }}" type="image/svg+xml">
+    <link rel="stylesheet" href="{{ '/site/site.css' | relative_url }}">
+</head>
+<body>
+    <header class="bar">
+        <a class="brand" href="{{ '/' | relative_url }}">
+            <img src="{{ '/images/opengg-mark.svg' | relative_url }}" alt="" width="28" height="22">
+            <span>OpenGG</span>
+        </a>
+        <nav>
+            <a href="{{ '/README.html' | relative_url }}">Docs</a>
+            <a href="{{ '/opengg/reference/supported-devices.html' | relative_url }}">Devices</a>
+            <a href="{{ '/changelog.html' | relative_url }}">Changelog</a>
+            <a href="{{ site.github_url }}">GitHub</a>
+        </nav>
+    </header>
+    <main class="doc">
+        {{ content }}
+    </main>
+    <footer class="foot">
+        <p>OpenGG · MIT license · not affiliated with or endorsed by SteelSeries.
+            <a href="{{ site.github_url }}/blob/opengg/docs/{{ page.path }}">Edit this page</a></p>
+    </footer>
+</body>
+</html>
