@@ -4,6 +4,7 @@
  *         eyebrow: "CONFIG 1",                   // optional
  *         title: "Write to the keyboard",
  *         message: "Write these changes?",
+ *         warning: "This can …",                // optional: a yellow box with a warning icon
  *         items: ["A → B", "META + J → Mute"],   // optional: a list under the message
  *         note: "The keyboard …",                // optional: the small print under a rule
  *         confirm: "Write",                      // the label of the button that goes ahead
@@ -37,6 +38,14 @@
         const eyebrow = element("p", "eyebrow", "confirm-dialog-eyebrow");
         const title = element("h2", "", "confirm-dialog-title");
         const message = element("p", "cpu-setup-dialog-message", "confirm-dialog-message");
+        const warning = element("div", "confirm-dialog-warning", "confirm-dialog-warning");
+        warning.setAttribute("role", "note");
+        // A triangle with an exclamation mark, in the text colour of the box.
+        warning.innerHTML =
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+            'stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 ' +
+            '1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" ' +
+            'x2="12.01" y2="17"/></svg><span id="confirm-dialog-warning-text"></span>';
         const items = element("ul", "confirm-dialog-items", "confirm-dialog-items");
         const note = element("p", "cpu-setup-dialog-note", "confirm-dialog-note");
         const actions = element("div", "cpu-setup-dialog-actions");
@@ -47,7 +56,7 @@
         ok.type = "button";
         ok.onclick = () => settle(true);
         actions.append(cancel, ok);
-        box.append(close, eyebrow, title, message, items, note, actions);
+        box.append(close, eyebrow, title, message, warning, items, note, actions);
         // Escape closes the dialog: that is a Cancel.
         box.addEventListener("cancel", (event) => {
             event.preventDefault();
@@ -63,7 +72,7 @@
         done?.(value);
     }
 
-    function ask({eyebrow = "", title, message = "", items = [], note = "", confirm = "OK", cancel = "Cancel"}) {
+    function ask({eyebrow = "", title, message = "", warning = "", items = [], note = "", confirm = "OK", cancel = "Cancel"}) {
         if (!box) build();
         settle(false);
         box.querySelector("#confirm-dialog-eyebrow").textContent = eyebrow;
@@ -71,6 +80,8 @@
         box.querySelector("#confirm-dialog-title").textContent = title;
         box.querySelector("#confirm-dialog-message").textContent = message;
         box.querySelector("#confirm-dialog-message").hidden = !message;
+        box.querySelector("#confirm-dialog-warning-text").textContent = warning;
+        box.querySelector("#confirm-dialog-warning").hidden = !warning;
         const list = box.querySelector("#confirm-dialog-items");
         list.textContent = "";
         for (const text of items) {

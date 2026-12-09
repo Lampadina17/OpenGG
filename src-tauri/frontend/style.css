@@ -34,6 +34,9 @@
     --ok: #80dfb5;
     --ok-wash: rgba(92, 213, 163, .14);
     --danger: #ffadb4;
+    --warn: #ffd866;
+    --warn-wash: rgba(255, 204, 64, .12);
+    --warn-line: rgba(255, 216, 102, .55);
     --scrim: rgba(0, 0, 0, .46);
     --fill-hover: rgba(255, 255, 255, .075);
     --state-press: rgba(255, 255, 255, .11);
@@ -86,6 +89,9 @@
     --ok: #126748;
     --ok-wash: rgba(18, 103, 72, .10);
     --danger: #aa2944;
+    --warn: #7a5200;
+    --warn-wash: rgba(255, 196, 0, .16);
+    --warn-line: rgba(176, 122, 0, .55);
     --scrim: rgba(0, 0, 0, .28);
     --fill-hover: rgba(255, 255, 255, .55);
     --state-press: rgba(0, 0, 0, .10);
@@ -2865,6 +2871,29 @@ body:has(#page-oled.is-on):has(#oled-view-monitor:not([hidden])) #save-profile-f
 /* The confirmation popup (components/confirm.js): the actions sit apart, and a list of what is confirmed. */
 .cpu-setup-dialog-actions {
     gap: 8px
+}
+
+/* A warning box in the popup: yellow in both themes, an icon and the text in the warning colour. */
+.confirm-dialog-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 14px 0 0;
+    padding: 10px 12px;
+    border-radius: var(--r-sm);
+    background: var(--warn-wash);
+    border: 1px solid var(--warn-line);
+    color: var(--warn);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.5
+}
+
+.confirm-dialog-warning svg {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-top: 1px
 }
 
 .confirm-dialog-items {

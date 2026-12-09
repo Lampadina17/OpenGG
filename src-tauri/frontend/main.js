@@ -856,10 +856,11 @@ $("unsafe-mode").onchange = async () => {
             eyebrow: "UNSAFE MODE",
             title: "Use untested support?",
             message: "The SteelSeries devices other developers have worked on get the support OpenGG inherited for them. None of it is tested on hardware by this project. A device nobody has worked on stays blocked.",
+            warning: "Turning this on unlocks features that are only partly implemented and may never have been tested. Turn it on only if you know what you are doing. If you are not sure, leave it off.",
             items: [
                 "Those keyboards, headsets and mice are driven by the window, the daemon and the command line",
                 "Writes to a device's own memory are allowed too: a wrong one can leave a device unusable",
-                "Keybind and OLED stay the Apex Pro Gen 3's: they are written for that keyboard alone",
+                "Keybind stays the Apex Pro Gen 3's; another keyboard's OLED starts only when you pick a mode for it",
             ],
             note: "Saved in config.toml. A headset or mouse plugged in before is picked up by the daemon when it is plugged in again, or at the next start.",
             confirm: "Turn on",
