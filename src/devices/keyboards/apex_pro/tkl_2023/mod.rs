@@ -1273,9 +1273,15 @@ crate::impl_keyboard_with_delegation!(ApexProTkl2023, {
         self.inner.load_onboard_profile(slot).await
     }
 
-    /// The 2022/2024 keyboards with an OLED take the picture in one frame.
+    /// The 2022/2024 keyboards with an OLED take the picture in one frame. A model with a capability row answers by
+    /// it: only the column-packed screen takes this frame (the `0x1628` writes `1F 81`, the Minis and the Apex 9
+    /// have no screen).
     fn has_screen(&self) -> bool {
-        self.inner.info().product_id != product_ids::APEX_PRO_MINI_2024 && self.uses_new_protocol()
+        let product_id = self.inner.info().product_id;
+        match caps::model_caps(product_id) {
+            Some(row) => matches!(row.oled, caps::OledImage::ColumnPacked),
+            None => product_id != product_ids::APEX_PRO_MINI_2024 && self.uses_new_protocol(),
+        }
     }
 
     /// The picture of these keyboards goes out column by column.

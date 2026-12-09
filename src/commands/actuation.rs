@@ -143,6 +143,13 @@ pub(crate) async fn cmd_actuation(manager: &DeviceManager, action: ActuationActi
             "this setting is only defined for the wired Apex Pro TKL 2023 (0x1628)".to_string(),
         ));
     };
+    if !yes {
+        return Err(Error::InvalidConfig(
+            "on this keyboard actuation goes out as the unverified 0x2D command [EXPERIMENTAL]: nothing is known about \
+             what the board does with it; add --yes to send it"
+                .to_string(),
+        ));
+    }
     keyboard.initialize()?;
     keyboard.set_actuation_point(value)?;
     keyboard.apply().await?;

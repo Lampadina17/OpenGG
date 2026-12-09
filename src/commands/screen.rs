@@ -30,6 +30,16 @@ pub(crate) async fn cmd_screen(action: ScreenAction) -> Result<()> {
                 .split(',')
                 .filter_map(|part| u8::from_str_radix(part.trim(), 16).ok())
                 .collect();
+            // Reports go out as built, so these bytes are real commands: the ones that change what the board runs
+            // or keeps (APPLY, profile and flash commands) are refused, as in `opengg fuzz`.
+            if let Some(code) = codes
+                .iter()
+                .find(|code| opengg::devices::fuzz::NEVER_FUZZED.contains(code))
+            {
+                return Err(opengg::Error::InvalidConfig(format!(
+                    "0x{code:02X} changes what the keyboard runs or stores: `screen raw` does not send it"
+                )));
+            }
 
             let manager = crate::new_device_manager()?;
             let keyboards = manager.keyboards();
