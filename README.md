@@ -11,7 +11,7 @@
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-4B5563)
 ![Status](https://img.shields.io/badge/status-experimental-F59E0B)
 ![License](https://img.shields.io/badge/license-MIT-43A047)
-![Engineering Confidence: 5/10](https://img.shields.io/badge/Engineering%20Confidence-5%2F10-F9A825)
+![Engineering Confidence: 3/10](https://img.shields.io/badge/Engineering%20Confidence-3%2F10-FB8C00)
 
 </div>
 
@@ -58,7 +58,7 @@ Also included:
 
 ## 🧠 Engineering confidence
 
-**5/10 — AI-written, tested end to end on one keyboard**
+**3/10 — Mostly AI-written, one keyboard tested end to end**
 
 Most of OpenGG has been written with AI assistance, on top of a codebase inherited from other developers. The
 direction, the decisions and every hardware test are manual.
