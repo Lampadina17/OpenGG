@@ -3011,13 +3011,14 @@ body:has(#page-oled.is-on):has(#oled-view-monitor:not([hidden])) #save-profile-f
     color: var(--warn)
 }
 
+/* The same switch as every other one when on (a wash, a coloured rim and knob), in yellow instead of the accent. */
 .unsafe-mode input:checked + .switch-track {
-    background: var(--warn);
+    background: var(--warn-wash);
     border-color: var(--warn)
 }
 
 .unsafe-mode input:checked + .switch-track .switch-knob {
-    background: var(--popup-surface)
+    background: var(--warn)
 }
 
 .unsafe-mode input:focus-visible + .switch-track {
