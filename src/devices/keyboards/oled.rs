@@ -85,25 +85,46 @@ pub fn parse_pbm(bytes: &[u8]) -> Result<[u8; OLED_FRAME_LEN]> {
 /// How a keyboard's OLED takes a picture, from GG's device specifications (GG 125).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OledFamily {
-    /// GG's `gamesense_oled_display` (`00 61 <640>`, column by column) and `disable_gamesense_oled` (`69`), the
-    /// commands of the `apex_pro`, `apex_pro_tkl`, `apex_7_tkl`, `apex_5`, `apex_pro_2024` and `apex_5_2024`
-    /// files. Confirmed on the Apex Pro 2024 (`0x1640`) only; `[EXPERIMENTAL]` on the others.
+    /// GG's `gamesense_oled_display` (`00 61 <640>`) and `disable_gamesense_oled` (`69`) of `base_apex_legacy`:
+    /// the Apex Pro, Apex 7, Apex Pro TKL, Apex 7 TKL, Apex 5, Apex Pro 2024, Apex 5 (2024) and Apex 7 (2024).
+    /// Confirmed on the Apex Pro 2024 (`0x1640`) only; `[EXPERIMENTAL]` on the others.
     GameSense,
-    /// GG's `oled_direct_write` (`00 1F 81 <640>`, row-major) and `oled_reset_direct_write` (`00 1F 82`) of the
-    /// `apex_pro_tkl_2022` file. `[EXPERIMENTAL]`: tested upstream on `0x1628`, not here.
+    /// GG's `oled_direct_write` (`00 1F 81 <640>`) and `oled_reset_direct_write` (`00 1F 82`) of the wired 2022
+    /// TKLs: the Apex Pro TKL 2022 (`0x1628`, tested upstream, not here) and the 2024 TKLs `0x1642`, `0x1660`,
+    /// `0x1662`. `[EXPERIMENTAL]`.
     DirectWrite,
+    /// GG's `oled_direct_write` (`00 <0A | mask> <640>`) and `oled_reset_direct_write` (`00 <0B | mask>`) of the
+    /// wireless TKLs, 642-byte feature reports, mask `0x40` through the receiver (`0x1630`, `0x1644`) and `0x00`
+    /// over the cable (`0x1632`, `0x1646`). `[EXPERIMENTAL]`, never sent anywhere.
+    Wireless,
 }
 
-/// The OLED family of a keyboard OpenGG can write a picture to, or `None`. The Apex 7 (`0x1612`, `0x1652`) is in
-/// GG's `GameSense` family too but its driver class has no screen write yet; the wireless TKLs and the 2024 TKLs
-/// (`oled_direct_write` with a column-packed image) are left out until their layout is written.
+/// The OLED family of a keyboard, from GG 125's specs, or `None` where the keyboard has no screen. The picture's
+/// byte layout per model is [`crate::screen::BitmapLayout::for_product_id`].
 pub fn oled_family(product_id: u16) -> Option<OledFamily> {
     use crate::devices::product_ids::*;
     match product_id {
-        APEX_PRO | APEX_PRO_TKL | APEX_7_TKL | APEX_5 | APEX_PRO_2024 | APEX_5_2024 => Some(OledFamily::GameSense),
-        APEX_PRO_TKL_2023 => Some(OledFamily::DirectWrite),
+        APEX_PRO | APEX_7 | APEX_PRO_TKL | APEX_7_TKL | APEX_5 | APEX_PRO_2024 | APEX_5_2024 | APEX_7_2024 => {
+            Some(OledFamily::GameSense)
+        }
+        APEX_PRO_TKL_2023 | APEX_PRO_TKL_2024 | APEX_PRO_TKL_2024_CYBER | APEX_PRO_TKL_2024_STEEL => {
+            Some(OledFamily::DirectWrite)
+        }
+        APEX_PRO_TKL_2023_WIRELESS
+        | APEX_PRO_TKL_2023_WIRELESS_2
+        | APEX_PRO_TKL_WIRELESS_2024
+        | APEX_PRO_TKL_WIRELESS_2024_DONGLE => Some(OledFamily::Wireless),
         _ => None,
     }
+}
+
+/// Whether the keyboard is a wireless receiver (its commands carry the `0x40` mask).
+fn through_receiver(product_id: u16) -> bool {
+    use crate::devices::product_ids::*;
+    matches!(
+        product_id,
+        APEX_PRO_TKL_2023_WIRELESS_2 | APEX_PRO_TKL_WIRELESS_2024_DONGLE
+    )
 }
 
 /// Whether OpenGG drives this keyboard's OLED: always on the Apex Pro 2024 (`0x1640`, tested end to end), on the
@@ -155,18 +176,22 @@ pub fn oled_painted(product_id: u16) -> bool {
 }
 
 /// Paint a picture on the whole panel, with the command of the keyboard's family. Volatile: the keyboard drops it
-/// when the screen is given back or unplugged. `[EXPERIMENTAL]` on every keyboard but the Apex Pro 2024 (`0x1640`):
-/// the 2019-era GameSense boards get the `0x1640`'s column-by-column picture, an assumption (a wrong guess scrambles
-/// the picture, it writes nothing that stays).
+/// when the screen is given back or unplugged. `[EXPERIMENTAL]` on every keyboard but the Apex Pro 2024 (`0x1640`).
+/// The picture goes out in the layout GG gives the model ([`crate::screen::BitmapLayout::for_product_id`]).
 pub async fn show(
     keyboard: &mut dyn crate::devices::keyboards::Keyboard,
     picture: &crate::screen::ScreenBitmap,
 ) -> Result<()> {
-    match oled_family(keyboard.info().product_id) {
+    use crate::devices::hid_reports::Apex2022DisplayCommand;
+    let product_id = keyboard.info().product_id;
+    let laid_out = picture.to_layout(crate::screen::BitmapLayout::for_product_id(product_id));
+    match oled_family(product_id) {
         Some(OledFamily::GameSense) => keyboard.write_screen_gamesense(picture).await,
-        Some(OledFamily::DirectWrite) => keyboard.send_display_command(
-            crate::devices::hid_reports::Apex2022DisplayCommand::Oled(picture.data()),
-        ),
+        Some(OledFamily::DirectWrite) => keyboard.send_display_command(Apex2022DisplayCommand::Oled(&laid_out)),
+        Some(OledFamily::Wireless) => keyboard.send_display_command(Apex2022DisplayCommand::WirelessOled {
+            receiver: through_receiver(product_id),
+            image: &laid_out,
+        }),
         None => Err(Error::DeviceCommunication(
             "this keyboard has no OLED OpenGG can write".to_string(),
         )),
@@ -176,10 +201,16 @@ pub async fn show(
 /// Give the screen back to the keyboard, which shows its own picture again. `[EXPERIMENTAL]` on every keyboard but
 /// the Apex Pro 2024 (`0x1640`).
 pub async fn release(keyboard: &mut dyn crate::devices::keyboards::Keyboard) -> Result<()> {
-    match oled_family(keyboard.info().product_id) {
+    let product_id = keyboard.info().product_id;
+    match oled_family(product_id) {
         Some(OledFamily::GameSense) => keyboard.release_screen().await,
         Some(OledFamily::DirectWrite) => {
             keyboard.send_display_command(crate::devices::hid_reports::Apex2022DisplayCommand::OledReset)
+        }
+        Some(OledFamily::Wireless) => {
+            keyboard.send_display_command(crate::devices::hid_reports::Apex2022DisplayCommand::WirelessOledReset {
+                receiver: through_receiver(product_id),
+            })
         }
         None => Err(Error::DeviceCommunication(
             "this keyboard has no OLED OpenGG can write".to_string(),
@@ -194,19 +225,92 @@ mod family_tests {
 
     #[test]
     fn families_follow_gg_specs() {
-        for pid in [APEX_PRO, APEX_PRO_TKL, APEX_7_TKL, APEX_5, APEX_PRO_2024, APEX_5_2024] {
+        for pid in [
+            APEX_PRO,
+            APEX_7,
+            APEX_PRO_TKL,
+            APEX_7_TKL,
+            APEX_5,
+            APEX_PRO_2024,
+            APEX_5_2024,
+            APEX_7_2024,
+        ] {
             assert_eq!(oled_family(pid), Some(OledFamily::GameSense), "{pid:#06x}");
         }
-        assert_eq!(oled_family(APEX_PRO_TKL_2023), Some(OledFamily::DirectWrite));
-        // No screen, or a layout OpenGG does not write yet.
         for pid in [
-            APEX_PRO_MINI_2024,
-            APEX_9_TKL,
-            APEX_3,
+            APEX_PRO_TKL_2023,
             APEX_PRO_TKL_2024,
-            APEX_PRO_TKL_WIRELESS_2024_DONGLE,
+            APEX_PRO_TKL_2024_CYBER,
+            APEX_PRO_TKL_2024_STEEL,
         ] {
+            assert_eq!(oled_family(pid), Some(OledFamily::DirectWrite), "{pid:#06x}");
+        }
+        for pid in [0x1630, 0x1632, 0x1644, 0x1646] {
+            assert_eq!(oled_family(pid), Some(OledFamily::Wireless), "{pid:#06x}");
+        }
+        // No screen.
+        for pid in [APEX_PRO_MINI_2024, APEX_PRO_MINI_WIRELESS, APEX_9_TKL, APEX_3, APEX_150] {
             assert_eq!(oled_family(pid), None, "{pid:#06x}");
+        }
+    }
+
+    #[test]
+    fn the_picture_layout_follows_gg_specs() {
+        use crate::screen::BitmapLayout::{Horizontal, Vertical};
+        for pid in [
+            APEX_PRO,
+            APEX_7,
+            APEX_PRO_TKL,
+            APEX_7_TKL,
+            APEX_5,
+            APEX_PRO_TKL_2023,
+            0x1630,
+            0x1632,
+        ] {
+            assert_eq!(
+                crate::screen::BitmapLayout::for_product_id(pid),
+                Horizontal,
+                "{pid:#06x}"
+            );
+        }
+        for pid in [
+            APEX_PRO_2024,
+            APEX_5_2024,
+            APEX_7_2024,
+            APEX_PRO_TKL_2024,
+            0x1660,
+            0x1662,
+            0x1644,
+            0x1646,
+        ] {
+            assert_eq!(crate::screen::BitmapLayout::for_product_id(pid), Vertical, "{pid:#06x}");
+        }
+    }
+
+    #[test]
+    fn wireless_oled_frames_carry_the_receiver_mask() {
+        use crate::devices::hid_reports::{Apex2022DisplayCommand, HidDeviceType, HidReportBuilder};
+        let image = [0xAAu8; 640];
+        let mut buf = [0u8; 645];
+        for (receiver, op) in [(true, 0x4A), (false, 0x0A)] {
+            let size = HidReportBuilder::new(HidDeviceType::Keyboard)
+                .build_report(
+                    Apex2022DisplayCommand::WirelessOled {
+                        receiver,
+                        image: &image,
+                    },
+                    &mut buf,
+                )
+                .unwrap();
+            assert_eq!(size, 642);
+            assert_eq!(&buf[..3], &[0x00, op, 0xAA]);
+        }
+        for (receiver, op) in [(true, 0x4B), (false, 0x0B)] {
+            let size = HidReportBuilder::new(HidDeviceType::Keyboard)
+                .build_report(Apex2022DisplayCommand::WirelessOledReset { receiver }, &mut buf)
+                .unwrap();
+            assert_eq!(size, 642);
+            assert_eq!(&buf[..3], &[0x00, op, 0x00]);
         }
     }
 
@@ -215,9 +319,8 @@ mod family_tests {
         assert!(oled_allowed(APEX_PRO_2024));
         assert!(oled_painted(APEX_PRO_2024));
         assert!(!oled_allowed(APEX_9_TKL));
-        // No family, no screen to drive: the wireless TKLs take `0x61` as their lighting frame.
+        // An inherited keyboard with a screen is not painted unless chosen.
         for pid in [0x1630, 0x1632, 0x1644, 0x1646] {
-            assert_eq!(oled_family(pid), None, "{pid:#06x}");
             assert!(!oled_painted(pid), "{pid:#06x}");
         }
     }

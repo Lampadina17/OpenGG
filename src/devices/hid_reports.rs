@@ -924,6 +924,13 @@ pub enum Apex2022DisplayCommand<'a> {
     OnboardImage(&'a [u8; 640]),
     /// `00 1F 82`, output report (GG `oled_reset_direct_write`): hand the OLED back to the firmware.
     OledReset,
+    /// `00 <0A | mask> <640 bytes>` in a 642-byte feature report (GG `oled_direct_write` of the wireless TKLs,
+    /// `apex_pro_tkl_wireless_shared` / `_2024_shared`): mask `0x40` through the receiver, `0x00` over the cable.
+    /// The bytes are already in the model's layout.
+    WirelessOled { receiver: bool, image: &'a [u8; 640] },
+    /// `00 <0B | mask>` in a 642-byte feature report (GG `oled_reset_direct_write` of the wireless TKLs). Through
+    /// the receiver this is the `0x4B` OpenRGB sent as an "init".
+    WirelessOledReset { receiver: bool },
 }
 
 impl Apex2022DisplayCommand<'_> {
@@ -931,9 +938,20 @@ impl Apex2022DisplayCommand<'_> {
     /// [`CommandCode::ApexProfileVolatile`].
     pub const CLEAR_DIRECT_WIRE: u8 = 0x41;
 
+    /// Report-ID byte plus the 641 bytes of a wireless Apex 2022 feature report.
+    pub const WIRELESS_REPORT_SIZE: usize = 642;
+
     /// Whether the frame is a feature report (`true`) or an output report.
     pub fn is_feature(&self) -> bool {
-        matches!(self, Self::Oled(_) | Self::OnboardImage(_))
+        matches!(
+            self,
+            Self::Oled(_) | Self::OnboardImage(_) | Self::WirelessOled { .. } | Self::WirelessOledReset { .. }
+        )
+    }
+
+    /// The command mask of a wireless frame: `0x40` through the receiver.
+    fn mask(receiver: bool) -> u8 {
+        if receiver { 0x40 } else { 0x00 }
     }
 
     /// Whether the frame changes what the board keeps after unplugging.
@@ -946,16 +964,18 @@ impl HidCommand for Apex2022DisplayCommand<'_> {
     fn command_code(&self) -> CommandCode {
         match self {
             Self::ClearDirect => CommandCode::Apex2023DirectClear,
-            Self::Oled(_) | Self::OledReset => CommandCode::Apex2023Oled,
+            Self::Oled(_) | Self::OledReset | Self::WirelessOled { .. } | Self::WirelessOledReset { .. } => {
+                CommandCode::Apex2023Oled
+            }
             Self::OnboardImage(_) => CommandCode::AnalogKeys,
         }
     }
 
     fn serialize(&self, buffer: &mut [u8], _device_type: HidDeviceType) -> Result<usize> {
-        let len = if self.is_feature() {
-            PROFILE_CHUNK_REPORT_SIZE
-        } else {
-            KEYBOARD_REPORT_SIZE
+        let len = match self {
+            Self::WirelessOled { .. } | Self::WirelessOledReset { .. } => Self::WIRELESS_REPORT_SIZE,
+            _ if self.is_feature() => PROFILE_CHUNK_REPORT_SIZE,
+            _ => KEYBOARD_REPORT_SIZE,
         };
         check_report_buffer(buffer, len)?;
         let report = &mut buffer[..len];
@@ -971,6 +991,11 @@ impl HidCommand for Apex2022DisplayCommand<'_> {
                 report[1..3].copy_from_slice(&[CommandCode::AnalogKeys as u8, 0x83]);
                 report[4..4 + bitmap.len()].copy_from_slice(&bitmap[..]);
             }
+            Self::WirelessOled { receiver, image } => {
+                report[1] = 0x0A | Self::mask(*receiver);
+                report[2..2 + image.len()].copy_from_slice(&image[..]);
+            }
+            Self::WirelessOledReset { receiver } => report[1] = 0x0B | Self::mask(*receiver),
         }
         Ok(len)
     }
@@ -985,6 +1010,8 @@ impl HidCommand for Apex2022DisplayCommand<'_> {
             Self::Oled(_) => "[EXPERIMENTAL] OLED direct write, 640 bytes".to_string(),
             Self::OledReset => "[EXPERIMENTAL] OLED reset to firmware".to_string(),
             Self::OnboardImage(_) => "[EXPERIMENTAL] OLED on-board image, 640 bytes (kept by the board)".to_string(),
+            Self::WirelessOled { .. } => "[EXPERIMENTAL] Wireless OLED direct write, 640 bytes".to_string(),
+            Self::WirelessOledReset { .. } => "[EXPERIMENTAL] Wireless OLED reset to firmware".to_string(),
         }
     }
 }

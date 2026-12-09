@@ -110,11 +110,13 @@ pub enum BitmapLayout {
 }
 
 impl BitmapLayout {
-    /// The layout the given product id uses.
+    /// The layout of the picture GG sends to this product's OLED: column by column on the files that call
+    /// `convert-to-column-packed-byte-format` (GG 125: `apex_pro_2024`, `apex_5_2024`, `apex_7_2024`, and the 2024
+    /// TKLs through `base_apex_2024_tkl_layout_lighting_with_oled`), row by row on the others (the 2019 Apex boards,
+    /// the Apex Pro TKL 2022 `0x1628` and the Apex Pro TKL Wireless 2023). Confirmed on the `0x1640` only.
     pub fn for_product_id(product_id: u16) -> Self {
         match product_id {
-            // The 2022/2024 platform ("macho" and the Apex Pro TKL 2022 files).
-            0x1628 | 0x1640 | 0x1642 | 0x1646 => Self::Vertical,
+            0x1640 | 0x1650 | 0x1652 | 0x1642 | 0x1660 | 0x1662 | 0x1644 | 0x1646 => Self::Vertical,
             _ => Self::Horizontal,
         }
     }

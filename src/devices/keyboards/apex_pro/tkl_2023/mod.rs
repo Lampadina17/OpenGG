@@ -968,18 +968,38 @@ impl ApexProTkl2023 {
     /// `0x1628` only, tested upstream (2026-11-10), not here. The on-board image is kept by the board, so it also
     /// needs unsafe mode.
     pub fn send_display_command(&mut self, command: Apex2022DisplayCommand<'_>) -> Result<()> {
-        if matches!(command, Apex2022DisplayCommand::ClearDirect) {
-            self.require_caps(
-                "the direct-mode release",
-                |caps| caps.can_restore_onboard_lighting,
-                "its `clear_direct_write` report was only tested on the 0x1628",
-            )?;
-        } else {
-            self.require_caps(
-                "this OLED command",
-                |caps| caps.oled == caps::OledImage::RowMajor,
-                "it has no OLED, or the spec packs its image in a layout other than the 0x1628's",
-            )?;
+        let family = crate::devices::keyboards::oled::oled_family(self.inner.info().product_id);
+        match command {
+            Apex2022DisplayCommand::ClearDirect => self
+                .require_caps(
+                    "the direct-mode release",
+                    |caps| caps.can_restore_onboard_lighting,
+                    "its `clear_direct_write` report was only tested on the 0x1628",
+                )
+                .map(|_| ())?,
+            Apex2022DisplayCommand::OnboardImage(_) => self
+                .require_caps(
+                    "the on-board OLED image",
+                    |caps| caps.oled == caps::OledImage::RowMajor,
+                    "it was only written upstream on the 0x1628",
+                )
+                .map(|_| ())?,
+            // `[EXPERIMENTAL]` The picture is sent in the bytes the caller laid out for the model (see
+            // `oled::show`): row-major on the `0x1628`, column-packed on the 2024 TKLs.
+            Apex2022DisplayCommand::Oled(_) | Apex2022DisplayCommand::OledReset => {
+                if family != Some(crate::devices::keyboards::oled::OledFamily::DirectWrite) {
+                    return Err(crate::Error::DeviceCommunication(
+                        "`1F 81` / `1F 82` are the OLED commands of the wired 2022 TKLs only".to_string(),
+                    ));
+                }
+            }
+            Apex2022DisplayCommand::WirelessOled { .. } | Apex2022DisplayCommand::WirelessOledReset { .. } => {
+                if family != Some(crate::devices::keyboards::oled::OledFamily::Wireless) {
+                    return Err(crate::Error::DeviceCommunication(
+                        "`0A` / `0B` are the OLED commands of the wireless TKLs only".to_string(),
+                    ));
+                }
+            }
         }
         if command.is_persistent() && !crate::devices::whitelist::unsafe_mode() {
             return Err(crate::Error::DeviceCommunication(
@@ -1315,13 +1335,13 @@ crate::impl_keyboard_with_delegation!(ApexProTkl2023, {
         let product_id = self.inner.info().product_id;
         match caps::model_caps(product_id) {
             Some(row) => matches!(row.oled, caps::OledImage::ColumnPacked),
-            None => product_id != product_ids::APEX_PRO_MINI_2024 && self.uses_new_protocol(),
+            None => crate::devices::keyboards::oled::oled_family(product_id).is_some(),
         }
     }
 
     /// The picture of these keyboards goes out column by column.
     fn screen_layout(&self) -> crate::screen::BitmapLayout {
-        crate::screen::BitmapLayout::Vertical
+        crate::screen::BitmapLayout::for_product_id(self.inner.info().product_id)
     }
 
     /// Send one command byte, for the development tools.
@@ -2035,14 +2055,32 @@ mod tests {
             product_ids::APEX_PRO_MINI,
         ] {
             let mut keyboard = keyboard_for(pid);
+            let direct_write = pid == product_ids::APEX_PRO_TKL_2024;
             for command in [
                 Apex2022DisplayCommand::ClearDirect,
                 Apex2022DisplayCommand::Oled(&picture),
                 Apex2022DisplayCommand::OledReset,
                 Apex2022DisplayCommand::OnboardImage(&picture),
+                Apex2022DisplayCommand::WirelessOled {
+                    receiver: true,
+                    image: &picture,
+                },
+                Apex2022DisplayCommand::WirelessOledReset { receiver: false },
             ] {
-                let err = keyboard.send_display_command(command).unwrap_err();
-                assert!(err.to_string().contains("not supported"), "{pid:#06x}: {err}");
+                // The 2024 TKL takes `1F 81` / `1F 82` from GG's spec: those get past the gate.
+                if direct_write
+                    && matches!(
+                        command,
+                        Apex2022DisplayCommand::Oled(_) | Apex2022DisplayCommand::OledReset
+                    )
+                {
+                    continue;
+                }
+                let err = keyboard.send_display_command(command).unwrap_err().to_string();
+                assert!(
+                    err.contains("not supported") || err.contains("only"),
+                    "{pid:#06x}: {err}"
+                );
             }
         }
     }

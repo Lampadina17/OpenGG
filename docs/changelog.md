@@ -11,6 +11,10 @@ with the GitHub workflows, so new entries are written by hand.
 
 ### Fixed
 
+- OLED of the inherited keyboards per GG 125's specifications (`[EXPERIMENTAL]`, unsafe mode): the picture goes out
+  row by row or column by column as GG sends it to each model (the 2019 boards were getting the `0x1640`'s column
+  layout), and the Apex 7, Apex 7 (2024), the wired 2024 TKLs (`1F 81`) and the wireless TKLs (`0A` / `4A`) get
+  their screens. The Apex Pro Gen 3 `0x1640` is unchanged.
 - Inherited keyboards now get the lighting frames GG 125's specifications define (`[EXPERIMENTAL]`, untested):
   `0x3A` on the Apex 7 and Apex 7 (2024); `0x21` over the cable and `0x61` through the receiver, 642 bytes, on the
   wireless TKLs and the Apex Pro Mini Wireless; 645 bytes without `0x4B` on the wired 2024 TKLs; the Apex 3 frame

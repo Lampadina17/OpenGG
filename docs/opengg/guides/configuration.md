@@ -129,7 +129,8 @@ device's own memory included**: a wrong one can leave a device unusable. A devic
 it was: a generic keyboard gets its lighting only, a generic headset or an unknown mouse is refused. The window, the daemon and the command line
 read the same key; the desktop app sets it with the **Unsafe mode** switch at the foot of its sidebar. The Keybind
 page stays the Apex Pro Gen 3's, unsafe mode or not. The OLED page reaches another keyboard with a screen OpenGG
-knows (Apex Pro, Apex Pro TKL, Apex 7 TKL, Apex 5, Apex 5 (2024), Apex Pro TKL (2023)) in unsafe mode; OpenGG paints
+knows (Apex Pro, Apex 7, Apex Pro TKL, Apex 7 TKL, Apex 5, Apex 5 (2024), Apex 7 (2024), the Apex Pro TKL
+2022 and 2024 models, wired and wireless) in unsafe mode; OpenGG paints
 it only once you pick an OLED mode or picture with that keyboard selected, and gives its screen back when unsafe
 mode goes off.
 
