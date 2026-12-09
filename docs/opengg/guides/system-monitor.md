@@ -79,8 +79,9 @@ never opens a keyboard.
 opengg screen show [--event <cpu|gpu|ram|temp>] [--device <pid>]
 ```
 
-Draws one statistic on a connected keyboard. Without `--device`, the first keyboard is
-used.
+Draws one statistic on a connected keyboard of GG's GameSense OLED family (the `0x61` screener: Apex Pro, Apex 7,
+Apex Pro TKL, Apex 7 TKL, Apex 5 and their 2024 models). Without `--device`, the first such keyboard is used.
+`[EXPERIMENTAL]` on every keyboard but the Apex Pro 2024 (`0x1640`).
 
 ### `opengg screen pattern` and `pattern-filled`
 

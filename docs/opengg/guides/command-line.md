@@ -127,9 +127,9 @@ opengg actuation set-value 25    # 2.5 mm
 > [!WARNING]
 > `[EXPERIMENTAL]` On the wired Apex Pro TKL 2023 (`0x1628`) this sends GG's live actuation frame (`00 38 61`,
 > from GG's device specification), tested upstream and not here; the `0x1628` is off the whitelist, so it needs
-> unsafe mode. Whether a setting survives a power cycle is unknown. On other models it sends the experimental
-> `0x2D` command, which GG does not use. On the Apex Pro Gen 3 (`0x1640`) it is refused: set the actuation point
-> in the desktop window's Keybind page, which writes it the way GG does.
+> unsafe mode. Whether a setting survives a power cycle is unknown. Every other keyboard refuses it: GG sets
+> actuation live on no other model. On the Apex Pro Gen 3 (`0x1640`), set the actuation point in the desktop
+> window's Keybind page, which writes it the way GG does.
 
 ## Headsets `[EXPERIMENTAL]`
 

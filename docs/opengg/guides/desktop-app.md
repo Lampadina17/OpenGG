@@ -88,7 +88,8 @@ daemon when the keyboard reconnects.
 > [!IMPORTANT]
 > The Keybind page works with the **Apex Pro Gen 3 (2024), PID `0x1640`, firmware 4.16.8** only. OpenGG works
 > from a whitelist of devices tested end to end, and this keyboard is the only one on it. With any other
-> keyboard the **Keybind** and **OLED** tabs are greyed out and a banner says that only the lighting is driven.
+> keyboard the **Keybind** tab is greyed out, the **OLED** tab too unless unsafe mode is on, and a banner says
+> that only the lighting is driven.
 > Supporting another model means capturing GG, comparing byte by byte and testing every feature on the
 > keyboard; an AI coding assistant (Claude is recommended) can do much of that work with you.
 
@@ -190,8 +191,14 @@ again: a picture in `config.toml`, an animation in `oled-animation.bin` beside i
 OpenGG draws nothing: the keyboard shows its own screen again (config name, status bar, the
 config's image), as GG leaves it when it closes. OpenGG sends what GG's engine sends when a GameSense screen ends:
 `disable_gamesense_oled` (`69`, `schermoreset.pcapng`), then no more frames. Monitor or Image takes the screen
-back. Apex Pro 2024 (`0x1640`) only. When the window closes, OpenGG gives the screen back the same way, whatever
-the mode; a keyboard that cannot take it back gets the OpenGG logo.
+back. Confirmed on the Apex Pro 2024 (`0x1640`); on an inherited keyboard OpenGG sends the hand-back GG's
+specification gives it (`69`, `1F 82` or `0B`), `[EXPERIMENTAL]`. When the window closes, OpenGG gives the screen
+back the same way, whatever the mode; a keyboard that cannot take it back gets the OpenGG logo.
+
+On a keyboard other than the `0x1640` the OLED page needs unsafe mode, and OpenGG paints that keyboard only once
+you pick a mode or a picture for it with that keyboard selected. Each keyboard gets the picture in the layout GG
+uses for it (row by row on the 2019 boards, the `0x1628` and the wireless 2023 TKL; column by column on the 2024
+models).
 
 ## Theme
 
