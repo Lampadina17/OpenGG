@@ -177,6 +177,88 @@ pub enum Lighting {
     External { device: DeviceId, external: bool },
 }
 
+/// A [`Lighting`] request as the window sends it to a daemon of its own process tree, over the loopback port
+/// (`POST /opengg/lighting`). The per-key answer comes back as the HTTP answer.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub enum LightingRequest {
+    Paint {
+        device: DeviceId,
+        effect: Effect,
+        brightness: u8,
+    },
+    /// [EXPERIMENTAL] As [`Lighting::PerKey`].
+    PerKey {
+        device: DeviceId,
+        colors: Vec<(u8, [u8; 3], f32)>,
+    },
+    ClearPerKey {
+        device: DeviceId,
+    },
+    External {
+        device: DeviceId,
+        external: bool,
+    },
+}
+
+impl Lighting {
+    /// The request to send over the loopback port, and the per-key reply to answer when it comes back.
+    pub fn into_request(
+        self,
+    ) -> (
+        LightingRequest,
+        Option<tokio::sync::oneshot::Sender<std::result::Result<(), String>>>,
+    ) {
+        match self {
+            Lighting::Paint {
+                device,
+                effect,
+                brightness,
+            } => (
+                LightingRequest::Paint {
+                    device,
+                    effect,
+                    brightness,
+                },
+                None,
+            ),
+            Lighting::PerKey { device, colors, reply } => (LightingRequest::PerKey { device, colors }, Some(reply)),
+            Lighting::ClearPerKey { device } => (LightingRequest::ClearPerKey { device }, None),
+            Lighting::External { device, external } => (LightingRequest::External { device, external }, None),
+        }
+    }
+}
+
+impl LightingRequest {
+    /// The request as the daemon's lighting loop takes it; a per-key request gets a reply channel.
+    pub fn into_lighting(
+        self,
+    ) -> (
+        Lighting,
+        Option<tokio::sync::oneshot::Receiver<std::result::Result<(), String>>>,
+    ) {
+        match self {
+            LightingRequest::Paint {
+                device,
+                effect,
+                brightness,
+            } => (
+                Lighting::Paint {
+                    device,
+                    effect,
+                    brightness,
+                },
+                None,
+            ),
+            LightingRequest::PerKey { device, colors } => {
+                let (reply, answer) = tokio::sync::oneshot::channel();
+                (Lighting::PerKey { device, colors, reply }, Some(answer))
+            }
+            LightingRequest::ClearPerKey { device } => (Lighting::ClearPerKey { device }, None),
+            LightingRequest::External { device, external } => (Lighting::External { device, external }, None),
+        }
+    }
+}
+
 impl Default for KeyboardState {
     fn default() -> Self {
         Self {

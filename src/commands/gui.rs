@@ -10,5 +10,23 @@ pub(crate) fn cmd_gui(manager: &DeviceManager) -> Result<()> {
     {
         crate::warn_if_gg_engine_running();
     }
-    opengg::gui::run(None)
+    opengg::gui::run(daemon())
+}
+
+/// On Linux the window drives the keyboard through the OpenGG service, which keeps the lighting and the OLED
+/// going after the window closes. It starts the service when it is installed; with no service (an AppImage, a
+/// binary run from the source tree) it runs the daemon in its own process, as the app does on Windows.
+#[cfg(target_os = "linux")]
+fn daemon() -> Option<tokio::sync::mpsc::UnboundedSender<opengg::device_state::Lighting>> {
+    use opengg::gui::service::{Service, connect};
+    match connect() {
+        Service::Linked(requests) => Some(requests),
+        Service::Absent => Some(crate::daemon::spawn_in_thread()),
+        Service::Unusable => None,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn daemon() -> Option<tokio::sync::mpsc::UnboundedSender<opengg::device_state::Lighting>> {
+    None
 }

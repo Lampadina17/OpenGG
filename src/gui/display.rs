@@ -197,7 +197,7 @@ fn unavailable(error: &std::io::Error) -> String {
     }
 }
 
-fn request(port: u16, method: &str, path: &str, body: Option<&[u8]>) -> std::io::Result<Vec<u8>> {
+pub(super) fn request(port: u16, method: &str, path: &str, body: Option<&[u8]>) -> std::io::Result<Vec<u8>> {
     // An animation is a body of megabytes: each one adds a second.
     let timeout =
         Duration::from_millis(750) + Duration::from_secs(body.map_or(0, |body| body.len() as u64 / 1_000_000));

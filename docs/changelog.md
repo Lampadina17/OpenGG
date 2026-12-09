@@ -9,6 +9,14 @@ with the GitHub workflows, so new entries are written by hand.
 
 ## Unreleased
 
+### Added
+
+- Linux: the window (`opengg gui`) enables and starts the `opengg.service` user unit when it is installed, restarts
+  it when the running daemon is too old, and sends it the lighting over the loopback port
+  (`POST /opengg/lighting`, native clients only, as the display control). The service keeps the choice and paints it
+  again at login and when the keyboard comes back. With no unit installed the window runs the daemon in its own
+  process, as the app does on Windows.
+
 ### Fixed
 
 - Linux: the CPU temperature reads the coretemp / k10temp sensor again; it always said `N/A`.

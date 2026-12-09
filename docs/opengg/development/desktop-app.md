@@ -109,6 +109,7 @@ read-backs.
 | `src/gui/blocking.rs` | device work on a thread of its own, off the window's threads |
 | `src/gui/lighting.rs` | the lighting: the effect, the colour, the calls to the keyboard |
 | `src/gui/accent_lighting.rs` | the Windows accent colour on the keyboard |
+| `src/gui/service.rs` | Linux: starts the `opengg.service` user unit and sends it the window's lighting |
 | `src/gui/appearance.rs` | the desktop accent, read without changing system settings |
 | `src/gui/display.rs` | the screen: the frame the daemon shows, and the picture sent to it |
 | `src/gui/system_monitor.rs` | the System Monitor screens and the CPU sensor helper |

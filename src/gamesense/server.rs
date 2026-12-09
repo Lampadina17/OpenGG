@@ -216,6 +216,8 @@ struct ServerState {
     /// When the display control last changed: an animation plays from its first picture from then.
     display_since: std::time::Instant,
     display_changed: Arc<tokio::sync::Notify>,
+    /// The daemon's lighting loop: what a window of its own sends to `/opengg/lighting`.
+    lighting: Option<tokio::sync::mpsc::UnboundedSender<crate::device_state::Lighting>>,
 }
 
 impl Default for ServerState {
@@ -231,6 +233,7 @@ impl Default for ServerState {
             display_control: DisplayControl::default(),
             display_since: std::time::Instant::now(),
             display_changed: Arc::new(tokio::sync::Notify::new()),
+            lighting: None,
         }
     }
 }
@@ -270,6 +273,11 @@ impl GameSenseServer {
         state.display_since = std::time::Instant::now();
         state.display_frame = None;
         state.display_changed.notify_one();
+    }
+
+    /// Take the lighting requests of a window over the loopback port, into the daemon's lighting loop.
+    pub fn set_lighting(&self, lighting: tokio::sync::mpsc::UnboundedSender<crate::device_state::Lighting>) {
+        self.state.write().lighting = Some(lighting);
     }
 
     pub fn record_display_frame(&self, frame: DisplayFrame) {
@@ -374,6 +382,7 @@ impl GameSenseServer {
                     // An animation of GG's 600 pictures is a few megabytes of JSON.
                     .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
             )
+            .route("/opengg/lighting", get(lighting_info).post(lighting_request))
             .layer(
                 CorsLayer::new()
                     .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
@@ -537,6 +546,46 @@ async fn set_display_control(
     state.display_frame = None;
     state.display_changed.notify_one();
     Ok(Json(control.answer()))
+}
+
+/// Whether this daemon takes a window's lighting: an older daemon answers 404 here.
+async fn lighting_info(State(state): State<AppState>) -> std::result::Result<Json<bool>, StatusCode> {
+    Ok(Json(state.read().lighting.is_some()))
+}
+
+/// A window's lighting request, for the daemon's lighting loop. As the display control: native loopback client
+/// only, never a browser.
+async fn lighting_request(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<crate::device_state::LightingRequest>,
+) -> std::result::Result<Json<bool>, (StatusCode, String)> {
+    if headers.contains_key(header::ORIGIN)
+        || headers.get("x-opengg-display").and_then(|value| value.to_str().ok()) != Some("1")
+    {
+        return Err((StatusCode::FORBIDDEN, String::new()));
+    }
+    let Some(lighting) = state.read().lighting.clone() else {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "This daemon does not drive the lighting".to_string(),
+        ));
+    };
+    let (request, answer) = request.into_lighting();
+    lighting
+        .send(request)
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "The lighting loop stopped".to_string()))?;
+    if let Some(answer) = answer {
+        // The loop takes requests at its frame rate; a per-key frame is one HID write.
+        match tokio::time::timeout(std::time::Duration::from_secs(5), answer).await {
+            Ok(Ok(Ok(()))) => {}
+            Ok(Ok(Err(error))) => return Err((StatusCode::CONFLICT, error)),
+            Ok(Err(_)) | Err(_) => {
+                return Err((StatusCode::GATEWAY_TIMEOUT, "The daemon did not answer".to_string()));
+            }
+        }
+    }
+    Ok(Json(true))
 }
 
 type AppState = Arc<RwLock<ServerState>>;
@@ -799,6 +848,66 @@ async fn remove_event(State(state): State<AppState>, Json(req): Json<RemoveEvent
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn lighting_requests_reach_the_daemon_loop_from_native_clients_only() {
+        use crate::device_state::{DeviceId, Lighting, LightingRequest};
+        let server = GameSenseServer::new("127.0.0.1", 0).unwrap();
+        let device = DeviceId {
+            vendor_id: 0x1038,
+            product_id: 0x1640,
+            interface_number: 1,
+            serial_number: None,
+            path: None,
+        };
+        let paint = || {
+            Json(LightingRequest::Paint {
+                device: device.clone(),
+                effect: crate::rgb::Effect::Off,
+                brightness: 40,
+            })
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert("x-opengg-display", HeaderValue::from_static("1"));
+
+        // A daemon without a lighting loop says so.
+        let unavailable = lighting_request(State(server.state.clone()), headers.clone(), paint()).await;
+        assert_eq!(unavailable.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!lighting_info(State(server.state.clone())).await.unwrap().0);
+
+        let (lighting, mut incoming) = tokio::sync::mpsc::unbounded_channel();
+        server.set_lighting(lighting);
+        assert!(lighting_info(State(server.state.clone())).await.unwrap().0);
+
+        let browser = {
+            let mut headers = headers.clone();
+            headers.insert(header::ORIGIN, HeaderValue::from_static("http://localhost"));
+            headers
+        };
+        for rejected in [HeaderMap::new(), browser] {
+            let answer = lighting_request(State(server.state.clone()), rejected, paint()).await;
+            assert_eq!(answer.unwrap_err().0, StatusCode::FORBIDDEN);
+        }
+        assert!(incoming.try_recv().is_err());
+
+        assert!(
+            lighting_request(State(server.state.clone()), headers, paint())
+                .await
+                .is_ok()
+        );
+        match incoming.try_recv() {
+            Ok(Lighting::Paint {
+                device: sent,
+                effect,
+                brightness,
+            }) => {
+                assert_eq!(sent, device);
+                assert_eq!(effect, crate::rgb::Effect::Off);
+                assert_eq!(brightness, 40);
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+    }
 
     #[test]
     fn display_screen_selection_uses_live_values_and_never_an_unrelated_fallback() {

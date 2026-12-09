@@ -141,7 +141,7 @@ systemctl --user enable --now opengg.service
 ```
 
 The unit runs `/usr/bin/opengg daemon` and restarts on failure. The `.deb` installs it
-but does not enable it.
+but does not enable it; the window (`opengg gui`) enables and starts it when it opens.
 
 ## GameSense contract
 

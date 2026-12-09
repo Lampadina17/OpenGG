@@ -283,6 +283,28 @@ impl DaemonState {
     }
 }
 
+/// Run the daemon inside the window's process, on a thread with a runtime of its own (the window needs the main
+/// thread). The window tells it what to paint over the channel returned.
+#[cfg(feature = "gui")]
+pub(crate) fn spawn_in_thread() -> tokio::sync::mpsc::UnboundedSender<Lighting> {
+    let (requests, incoming) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::Builder::new()
+        .name("opengg-daemon".to_string())
+        .spawn(|| {
+            let Ok(runtime) = tokio::runtime::Builder::new_multi_thread().enable_all().build() else {
+                return;
+            };
+            runtime.block_on(async {
+                let Ok(manager) = crate::new_device_manager() else {
+                    return;
+                };
+                let _ = cmd_daemon(manager, Some(incoming)).await;
+            });
+        })
+        .ok();
+    requests
+}
+
 pub(crate) async fn cmd_daemon(
     mut manager: DeviceManager,
     rgb_requests: Option<tokio::sync::mpsc::UnboundedReceiver<Lighting>>,
@@ -319,8 +341,25 @@ pub(crate) async fn cmd_daemon(
     // it would push the cycle of the screen over its period.
     let (screen_pictures_tx, screen_pictures_rx) = tokio::sync::mpsc::unbounded_channel();
 
+    // The lighting loop takes the requests of a window: the one in this process, and a separate window over the
+    // loopback port (`opengg gui` beside the systemd service).
+    let (lighting_tx, lighting_rx) = tokio::sync::mpsc::unbounded_channel();
+    if let Some(mut requests) = rgb_requests {
+        let lighting_tx = lighting_tx.clone();
+        tokio::spawn(async move {
+            while let Some(request) = requests.recv().await {
+                if lighting_tx.send(request).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
     // Start GameSense server in background if enabled
     let gamesense = start_gamesense_server(&config, daemon_state.clone(), screen_pictures_tx.clone());
+    if let Some(server) = &gamesense {
+        server.set_lighting(lighting_tx);
+    }
 
     // Publish the system statistics as GameSense events
     match gamesense {
@@ -346,7 +385,7 @@ pub(crate) async fn cmd_daemon(
 
     // Spawn RGB animation loop with adaptive timing and performance monitoring
     let daemon_state_anim = daemon_state.clone();
-    let animation_task = tokio::spawn(run_animation_loop(daemon_state_anim, rgb_requests));
+    let animation_task = tokio::spawn(run_animation_loop(daemon_state_anim, Some(lighting_rx)));
 
     // Set up graceful shutdown on SIGTERM (systemd stop) and SIGINT (Ctrl+C)
     wait_for_shutdown().await?;

@@ -17,6 +17,9 @@ pub mod lighting;
 
 mod blocking;
 
+#[cfg(target_os = "linux")]
+pub mod service;
+
 mod system_monitor;
 pub mod tables;
 

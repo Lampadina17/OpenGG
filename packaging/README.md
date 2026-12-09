@@ -75,8 +75,10 @@ The script refuses non-Linux hosts, including macOS. Output in
   `libayatana-appindicator3-1`, `libudev1`.
 - Installs `assets/70-steelseries.rules` to `/usr/lib/udev/rules.d/` and
   `assets/opengg.service` to `/usr/lib/systemd/user/`.
-- The post-install hook reloads udev. It does **not** enable the user unit; run
-  `systemctl --user enable --now opengg.service` yourself.
+- The post-install hook reloads udev. It does **not** enable the user unit: the window
+  (`opengg gui`) enables and starts it the first time it opens, and restarts it when the
+  running daemon is older than the window. `systemctl --user enable --now opengg.service`
+  does the same by hand.
 - The post-remove hook reloads udev again.
 
 AppImage details:

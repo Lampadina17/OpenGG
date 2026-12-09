@@ -11,7 +11,7 @@ compositor decides how the translucent background looks.
 |---------|-------------|
 | `opengg` on Windows | The app: window, tray icon and the daemon behind them. |
 | `opengg` elsewhere | Prints the help; there is no tray app mode. |
-| `opengg gui` | The window alone, without the daemon. |
+| `opengg gui` | The window. On Linux it enables and starts the `opengg.service` user unit and drives the keyboard through it; with no unit installed it runs the daemon in its own process. Elsewhere, the window alone. |
 | `opengg daemon` | The daemon alone, with no window. |
 
 Closing the Windows window does **not** stop the daemon or the tray icon. Quit from the
@@ -207,7 +207,8 @@ The title-bar button cycles the appearance. The choice is kept by the frontend, 
 
 ## What the window does not do
 
-- It does not start or stop the daemon for you beyond the Windows app mode.
+- It does not start or stop the daemon for you beyond the Windows app mode and, on
+  Linux, the `opengg.service` user unit.
 - It writes on-board configs of the Apex Pro 2024 (`0x1640`) only. Other keyboards get the lighting only.
 - It does not make, restore or deploy backups; use `opengg onboard` (see
   [On-board profiles](onboard-profiles.md)).
