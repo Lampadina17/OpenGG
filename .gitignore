@@ -62,3 +62,4 @@ REA/
 # python cache of the reverse engineering tools
 __pycache__/
 *.pyc
+ci.tmp.log
